@@ -1,9 +1,10 @@
 import os
 import csv
 from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QTableWidget, 
-                             QTableWidgetItem, QHeaderView, QPushButton, QMessageBox, QFileDialog)
+                             QTableWidgetItem, QHeaderView, QPushButton, QMessageBox, QFileDialog, QStyle)
 from PyQt5.QtCore import Qt
 from src.config import load_history, clear_history, logger
+from src.ui.widgets.icons import apply_button_icon
 
 class HistoryDialog(QDialog):
     def __init__(self, main_app, parent=None):
@@ -28,15 +29,18 @@ class HistoryDialog(QDialog):
 
         btn_layout = QHBoxLayout()
 
-        self.btn_reprint = QPushButton("🔁 Reabrir Selecionado")
+        self.btn_reprint = QPushButton("Reabrir Selecionado")
+        apply_button_icon(self.btn_reprint, ["document-open", "view-refresh"], QStyle.SP_DialogOpenButton)
         self.btn_reprint.clicked.connect(self.reprint_selected)
         btn_layout.addWidget(self.btn_reprint)
 
-        self.btn_export = QPushButton("💾 Exportar CSV")
+        self.btn_export = QPushButton("Exportar CSV")
+        apply_button_icon(self.btn_export, ["document-save-as", "document-save"], QStyle.SP_DialogSaveButton)
         self.btn_export.clicked.connect(self.export_csv)
         btn_layout.addWidget(self.btn_export)
 
-        self.btn_clear = QPushButton("🗑️ Limpar Histórico")
+        self.btn_clear = QPushButton("Limpar Histórico")
+        apply_button_icon(self.btn_clear, ["edit-delete", "user-trash"], QStyle.SP_TrashIcon)
         self.btn_clear.clicked.connect(self.clear_all_history)
         btn_layout.addWidget(self.btn_clear)
 

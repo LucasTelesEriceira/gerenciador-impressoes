@@ -4,7 +4,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 
 # Versão Oficial do Sistema
-CURRENT_VERSION = "v1.4.0"
+CURRENT_VERSION = "v1.5.0"
 
 # Diretórios e Arquivos de Configuração
 SETTINGS_DIR = os.path.expanduser("~/.config/gerenciador_impressoes_pro")

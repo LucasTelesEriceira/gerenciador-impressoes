@@ -11,10 +11,11 @@ from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox,
     QLabel, QPushButton, QComboBox, QProgressBar, QScrollArea,
-    QWidget, QFrame, QMessageBox
+    QWidget, QFrame, QMessageBox, QStyle
 )
 
 from src.cups.discovery import is_monochrome_printer
+from src.ui.widgets.icons import apply_button_icon
 from src.cups.maintenance import (
     get_printer_supply_and_status,
     send_nozzle_check_page,
@@ -132,7 +133,8 @@ class MaintenanceDialog(QDialog):
         self.cb_printer.currentIndexChanged.connect(lambda: self.refresh_printer_info(query_network=False))
         top_row.addWidget(self.cb_printer, stretch=1)
 
-        self.btn_refresh = QPushButton("🔄 Atualizar Leituras")
+        self.btn_refresh = QPushButton("Atualizar Leituras")
+        apply_button_icon(self.btn_refresh, ["view-refresh"], QStyle.SP_BrowserReload)
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
         self.btn_refresh.clicked.connect(lambda: self.refresh_printer_info(query_network=True))
         top_row.addWidget(self.btn_refresh)
@@ -151,7 +153,8 @@ class MaintenanceDialog(QDialog):
         self.lbl_state = QLabel("-")
         self.lbl_updated = QLabel("-")
 
-        self.btn_resume = QPushButton("▶ Retomar Fila")
+        self.btn_resume = QPushButton("Retomar Fila")
+        apply_button_icon(self.btn_resume, ["media-playback-start"], QStyle.SP_MediaPlay)
         self.btn_resume.setVisible(False)
         self.btn_resume.setCursor(Qt.PointingHandCursor)
         self.btn_resume.setStyleSheet("background-color: #16A34A; color: white; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
@@ -197,7 +200,8 @@ class MaintenanceDialog(QDialog):
         maint_layout.setContentsMargins(12, 14, 12, 12)
         maint_layout.setSpacing(8)
 
-        self.btn_nozzle = QPushButton("🔍 Verificar Bicos / Purga Leve")
+        self.btn_nozzle = QPushButton("Verificar Bicos / Purga Leve")
+        apply_button_icon(self.btn_nozzle, ["edit-find", "document-preview"], QStyle.SP_FileDialogContentsView)
         self.btn_nozzle.setToolTip("Imprime página vetorial com barras CMYK + Preto e grade fina para verificar falhas de bicos.")
         self.btn_nozzle.setCursor(Qt.PointingHandCursor)
         self.btn_nozzle.clicked.connect(lambda: self.confirm_and_run(
@@ -206,7 +210,8 @@ class MaintenanceDialog(QDialog):
             "Será impressa 1 folha A4 com padrão CMYK/Preto de verificação de bicos e alinhamento. Continuar?"
         ))
 
-        self.btn_testpage = QPushButton("🖨️ Página de Teste (CUPS)")
+        self.btn_testpage = QPushButton("Página de Teste (CUPS)")
+        apply_button_icon(self.btn_testpage, ["document-print", "printer"], QStyle.SP_FileIcon)
         self.btn_testpage.setToolTip("Envia a página de teste padrão do sistema para validar comunicação e cores.")
         self.btn_testpage.setCursor(Qt.PointingHandCursor)
         self.btn_testpage.clicked.connect(lambda: self.confirm_and_run(
@@ -215,11 +220,13 @@ class MaintenanceDialog(QDialog):
             "Enviar página de teste padrão para a impressora selecionada?"
         ))
 
-        self.btn_clean = QPushButton("🧼 Limpeza de Cabeça (Driver)")
+        self.btn_clean = QPushButton("Limpeza de Cabeça (Driver)")
+        apply_button_icon(self.btn_clean, ["tools-wizard", "edit-clear"], QStyle.SP_DialogResetButton)
         self.btn_clean.setCursor(Qt.PointingHandCursor)
         self.btn_clean.clicked.connect(self._on_clean_clicked)
 
-        self.btn_selftest = QPushButton("🧪 Autoteste do Driver")
+        self.btn_selftest = QPushButton("Autoteste do Driver")
+        apply_button_icon(self.btn_selftest, ["run-build", "system-run"], QStyle.SP_DialogApplyButton)
         self.btn_selftest.setCursor(Qt.PointingHandCursor)
         self.btn_selftest.clicked.connect(lambda: self.confirm_and_run(
             "cups_selftest",
@@ -227,7 +234,8 @@ class MaintenanceDialog(QDialog):
             "Executar o autoteste interno (PrintSelfTestPage) suportado pelo driver desta impressora?"
         ))
 
-        self.btn_web = QPushButton("🌐 Abrir Painel Web da Impressora")
+        self.btn_web = QPushButton("Abrir Painel Web da Impressora")
+        apply_button_icon(self.btn_web, ["applications-internet", "globe", "network-workgroup"], QStyle.SP_DriveNetIcon)
         self.btn_web.setCursor(Qt.PointingHandCursor)
         self.btn_web.clicked.connect(self._open_printer_web)
 
@@ -338,16 +346,16 @@ class MaintenanceDialog(QDialog):
         reasons = info.get("state_reasons", "none")
         reason_suffix = f" ({reasons})" if reasons and reasons != "none" else ""
         if state_code == "5" or not info.get("is_accepting", True):
-            self.lbl_state.setText(f"⚠️ {state_lbl}{reason_suffix}")
+            self.lbl_state.setText(f"● {state_lbl}{reason_suffix}")
             self.lbl_state.setStyleSheet("color: #EF4444; font-weight: bold;")
             self.btn_resume.setVisible(True)
             self.btn_resume.setEnabled(True)
         elif state_code == "4":
-            self.lbl_state.setText(f"🖨️ {state_lbl}{reason_suffix}")
+            self.lbl_state.setText(f"● {state_lbl}{reason_suffix}")
             self.lbl_state.setStyleSheet("color: #0284C7; font-weight: bold;")
             self.btn_resume.setVisible(False)
         else:
-            self.lbl_state.setText(f"✅ {state_lbl}{reason_suffix}")
+            self.lbl_state.setText(f"● {state_lbl}{reason_suffix}")
             self.lbl_state.setStyleSheet("color: #16A34A; font-weight: bold;")
             self.btn_resume.setVisible(False)
 
@@ -382,11 +390,11 @@ class MaintenanceDialog(QDialog):
                 if lvl >= 0:
                     lvl_txt = f"{lvl}%"
                     if m["is_low"]:
-                        lvl_txt += "  ⚠️ Baixo" if not m["is_waste"] else "  ⚠️ Atenção"
+                        lvl_txt += "  [Baixo]" if not m["is_waste"] else "  [Atenção]"
                 elif lvl == -2:
                     lvl_txt = "OK (sem %)"
                 elif lvl == -3:
-                    lvl_txt = "⚠️ Nível baixo"
+                    lvl_txt = "[Nível baixo]"
                 else:
                     lvl_txt = "Desconhecido"
 
@@ -425,7 +433,7 @@ class MaintenanceDialog(QDialog):
             else:
                 msg = (
                     "O CUPS ainda não possui leitura de tinta/toner registrada para esta impressora.\n"
-                    "Clique em '🔄 Atualizar Leituras' estando na rede da impressora ou após imprimir um documento."
+                    "Clique em 'Atualizar Leituras' estando na rede da impressora ou após imprimir um documento."
                 )
             self._clear_markers_ui(msg)
 
@@ -456,11 +464,11 @@ class MaintenanceDialog(QDialog):
         web_url = info.get("web_url", "")
         if web_url:
             self.btn_web.setEnabled(True)
-            self.btn_web.setText(f"🌐 Abrir Painel Web ({web_url})")
+            self.btn_web.setText(f"Abrir Painel Web ({web_url})")
             self.btn_web.setToolTip(f"Abre a interface administrativa oficial da impressora no navegador ({web_url}).")
         else:
             self.btn_web.setEnabled(False)
-            self.btn_web.setText("🌐 Painel Web Indisponível")
+            self.btn_web.setText("Painel Web Indisponível")
             self.btn_web.setToolTip("Impressora não utiliza endereço IP de rede acessível via navegador.")
 
         self.lbl_footer_status.setText(f"Pronto — {info.get('printer_name')}.")

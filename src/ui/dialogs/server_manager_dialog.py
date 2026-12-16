@@ -4,9 +4,10 @@ import subprocess
 from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGroupBox, QFormLayout, 
                              QLabel, QLineEdit, QPushButton, QTextEdit, QTabWidget, 
                              QWidget, QFileDialog, QMessageBox, QComboBox, QCheckBox,
-                             QScrollArea, QFrame)
+                             QScrollArea, QFrame, QStyle)
 from PyQt5.QtCore import QProcess, Qt, QTimer
 from src.config import load_settings, save_settings, get_clean_host_env, logger
+from src.ui.widgets.icons import get_ui_icon, apply_button_icon
 
 class ServerManagerDialog(QDialog):
     def __init__(self, main_app, parent=None):
@@ -56,7 +57,8 @@ class ServerManagerDialog(QDialog):
         form_status.addRow("Descoberta de Rede (avahi-daemon):", self.lbl_avahi_service)
         form_status.addRow("Compartilhamento na Rede:", self.lbl_sharing_status)
 
-        self.btn_refresh_status = QPushButton("🔄 Atualizar Status")
+        self.btn_refresh_status = QPushButton("Atualizar Status")
+        apply_button_icon(self.btn_refresh_status, ["view-refresh"], QStyle.SP_BrowserReload)
         self.btn_refresh_status.clicked.connect(self.check_local_server_status)
         form_status.addRow("", self.btn_refresh_status)
 
@@ -68,16 +70,19 @@ class ServerManagerDialog(QDialog):
         layout_actions.setSpacing(8)
 
         btns_admin_layout = QHBoxLayout()
-        self.btn_enable_server = QPushButton("🚀 Ativar Modo Servidor na Rede")
+        self.btn_enable_server = QPushButton("Ativar Modo Servidor na Rede")
+        apply_button_icon(self.btn_enable_server, ["network-server", "network-workgroup"], QStyle.SP_DriveNetIcon)
         self.btn_enable_server.setStyleSheet("background-color: #2563EB; color: white; font-weight: bold; padding: 8px 12px; border-radius: 4px;")
         self.btn_enable_server.clicked.connect(self.enable_network_server)
         btns_admin_layout.addWidget(self.btn_enable_server)
 
-        self.btn_restart_services = QPushButton("🔄 Reiniciar CUPS e Avahi")
+        self.btn_restart_services = QPushButton("Reiniciar CUPS e Avahi")
+        apply_button_icon(self.btn_restart_services, ["view-refresh", "system-reboot"], QStyle.SP_BrowserReload)
         self.btn_restart_services.clicked.connect(self.restart_cups_services)
         btns_admin_layout.addWidget(self.btn_restart_services)
 
-        self.btn_disable_server = QPushButton("🔒 Desativar Rede (Apenas Local)")
+        self.btn_disable_server = QPushButton("Desativar Rede (Apenas Local)")
+        apply_button_icon(self.btn_disable_server, ["network-disconnect", "object-locked"], QStyle.SP_DialogCancelButton)
         self.btn_disable_server.clicked.connect(self.disable_network_server)
         btns_admin_layout.addWidget(self.btn_disable_server)
 
@@ -94,7 +99,7 @@ class ServerManagerDialog(QDialog):
         layout_printers.addWidget(self.txt_local_printers)
         layout_server.addWidget(group_printers)
 
-        tabs.addTab(tab_server, "🖥️ Servidor CUPS Local")
+        tabs.addTab(tab_server, get_ui_icon(["network-server", "computer"], QStyle.SP_ComputerIcon), "Servidor CUPS Local")
 
         # =========================================================================
         # ABA 2: Instalação de Impressoras via Script
@@ -116,13 +121,15 @@ class ServerManagerDialog(QDialog):
             self.txt_url = QLineEdit(self.settings.get("script_url", "https://raw.githubusercontent.com/LucasTelesEriceira/gerenciador-impressoes/main/instalar_impressoras.sh"))
             form_script.addRow("URL do Script (GitHub / Web):", self.txt_url)
 
-            btn_browse_script = QPushButton("📁 Escolher Arquivo de Script Local (.sh)...")
+            btn_browse_script = QPushButton("Escolher Arquivo de Script Local (.sh)...")
+            apply_button_icon(btn_browse_script, ["document-open", "folder-open"], QStyle.SP_DirOpenIcon)
             btn_browse_script.clicked.connect(self.browse_local_script)
             form_script.addRow("Ou arquivo local:", btn_browse_script)
 
             layout_script.addLayout(form_script)
 
-            self.btn_run = QPushButton("🚀 Executar Script de Instalação")
+            self.btn_run = QPushButton("Executar Script de Instalação")
+            apply_button_icon(self.btn_run, ["system-run", "media-playback-start"], QStyle.SP_MediaPlay)
             self.btn_run.setStyleSheet("background-color: #10B981; color: white; font-weight: bold; padding: 8px; border-radius: 4px;")
             self.btn_run.clicked.connect(self.run_installation)
             layout_script.addWidget(self.btn_run)
@@ -142,7 +149,7 @@ class ServerManagerDialog(QDialog):
             layout_script.addWidget(win_notice)
             layout_script.addStretch()
 
-        tabs.addTab(tab_script, "📥 Instalar via Script")
+        tabs.addTab(tab_script, get_ui_icon(["system-software-install", "download"], QStyle.SP_ArrowDown), "Instalar via Script")
 
         # =========================================================================
         # ABA 3: Ajustes e Otimizações de Drivers & PPD (Hardware & Rotação Duplex)
@@ -171,7 +178,8 @@ class ServerManagerDialog(QDialog):
             self.cb_ppd_printers.currentIndexChanged.connect(self.on_ppd_printer_changed)
             layout_select_queue.addWidget(self.cb_ppd_printers, stretch=1)
 
-            btn_refresh_ppds = QPushButton("🔄 Recarregar Filas")
+            btn_refresh_ppds = QPushButton("Recarregar Filas")
+            apply_button_icon(btn_refresh_ppds, ["view-refresh"], QStyle.SP_BrowserReload)
             btn_refresh_ppds.clicked.connect(self.load_local_ppd_printers)
             layout_select_queue.addWidget(btn_refresh_ppds)
 
@@ -228,7 +236,8 @@ class ServerManagerDialog(QDialog):
             layout_opts_ppd.addWidget(group_tweaks)
 
             # Botão de Ação
-            self.btn_apply_ppd_tweaks = QPushButton("⚡ Aplicar Otimizações Selecionadas (Requer Administrador)")
+            self.btn_apply_ppd_tweaks = QPushButton("Aplicar Otimizações Selecionadas (Requer Administrador)")
+            apply_button_icon(self.btn_apply_ppd_tweaks, ["dialog-ok-apply", "system-run"], QStyle.SP_DialogApplyButton)
             self.btn_apply_ppd_tweaks.setStyleSheet("background-color: #0284C7; color: white; font-weight: bold; padding: 10px; border-radius: 6px; font-size: 13px;")
             self.btn_apply_ppd_tweaks.clicked.connect(self.apply_ppd_tweaks)
             layout_opts_ppd.addWidget(self.btn_apply_ppd_tweaks)
@@ -250,7 +259,7 @@ class ServerManagerDialog(QDialog):
             layout_ppd.addWidget(win_notice_ppd)
             layout_ppd.addStretch()
 
-        tabs.addTab(tab_ppd, "⚙️ Ajustes de PPD e Drivers")
+        tabs.addTab(tab_ppd, get_ui_icon(["configure", "preferences-system"], QStyle.SP_FileDialogDetailedView), "Ajustes de PPD e Drivers")
 
         main_layout.addWidget(tabs)
 
@@ -278,32 +287,32 @@ class ServerManagerDialog(QDialog):
         try:
             out_cups = subprocess.check_output(["systemctl", "is-active", "cups"], text=True, stderr=subprocess.DEVNULL, timeout=1.5).strip()
             if out_cups == "active":
-                self.lbl_cups_service.setText("🟢 <b>Ativo</b> (Em execução)")
+                self.lbl_cups_service.setText("<span style='color:#10B981'>●</span> <b>Ativo</b> (Em execução)")
             else:
-                self.lbl_cups_service.setText(f"⚪ <b>{out_cups.capitalize()}</b>")
+                self.lbl_cups_service.setText(f"<span style='color:#94A3B8'>●</span> <b>{out_cups.capitalize()}</b>")
         except Exception:
-            self.lbl_cups_service.setText("🔴 <b>Inativo / Não instalado</b>")
+            self.lbl_cups_service.setText("<span style='color:#EF4444'>●</span> <b>Inativo / Não instalado</b>")
 
         # 2. Avahi Daemon
         try:
             out_avahi = subprocess.check_output(["systemctl", "is-active", "avahi-daemon"], text=True, stderr=subprocess.DEVNULL, timeout=1.5).strip()
             if out_avahi == "active":
-                self.lbl_avahi_service.setText("🟢 <b>Ativo</b> (Descoberta na rede em funcionamento)")
+                self.lbl_avahi_service.setText("<span style='color:#10B981'>●</span> <b>Ativo</b> (Descoberta na rede em funcionamento)")
             else:
-                self.lbl_avahi_service.setText(f"⚪ <b>{out_avahi.capitalize()}</b>")
+                self.lbl_avahi_service.setText(f"<span style='color:#94A3B8'>●</span> <b>{out_avahi.capitalize()}</b>")
         except Exception:
-            self.lbl_avahi_service.setText("🔴 <b>Inativo / Não instalado</b>")
+            self.lbl_avahi_service.setText("<span style='color:#EF4444'>●</span> <b>Inativo / Não instalado</b>")
 
         # 3. Sharing status via cupsctl (sempre local, com timeout de 2s)
         try:
             out_ctl = subprocess.check_output(["cupsctl"], env=env_local, text=True, stderr=subprocess.DEVNULL, timeout=2.0)
             is_shared = "_share_printers=1" in out_ctl and "_remote_any=1" in out_ctl
             if is_shared:
-                self.lbl_sharing_status.setText("🟢 <b>Ativado</b> (Aceita conexões da rede local)")
+                self.lbl_sharing_status.setText("<span style='color:#10B981'>●</span> <b>Ativado</b> (Aceita conexões da rede local)")
             else:
-                self.lbl_sharing_status.setText("⚪ <b>Desativado</b> (Apenas conexões locais)")
+                self.lbl_sharing_status.setText("<span style='color:#94A3B8'>●</span> <b>Desativado</b> (Apenas conexões locais)")
         except Exception:
-            self.lbl_sharing_status.setText("⚪ Indisponível")
+            self.lbl_sharing_status.setText("<span style='color:#94A3B8'>●</span> Indisponível")
 
         # 4. Lista de impressoras locais
         try:
@@ -472,20 +481,20 @@ class ServerManagerDialog(QDialog):
             logger.debug(f"Falha ao ler PPD via grep: {e}")
 
         if has_backside:
-            self.lbl_status_backside.setText("🟢 Ativado (Rotated)")
+            self.lbl_status_backside.setText("● Ativado (Rotated)")
             self.lbl_status_backside.setStyleSheet("color: #10B981; font-weight: bold;")
             self.chk_opt_backside.setChecked(True)
         else:
-            self.lbl_status_backside.setText("⚪ Padrão / Não configurado")
+            self.lbl_status_backside.setText("● Padrão / Não configurado")
             self.lbl_status_backside.setStyleSheet("color: #94A3B8; font-weight: normal;")
             self.chk_opt_backside.setChecked(False)
 
         if has_evenduplex:
-            self.lbl_status_evenduplex.setText("🟢 Ativado (True)")
+            self.lbl_status_evenduplex.setText("● Ativado (True)")
             self.lbl_status_evenduplex.setStyleSheet("color: #10B981; font-weight: bold;")
             self.chk_opt_evenduplex.setChecked(True)
         else:
-            self.lbl_status_evenduplex.setText("⚪ Padrão / Não configurado")
+            self.lbl_status_evenduplex.setText("● Padrão / Não configurado")
             self.lbl_status_evenduplex.setStyleSheet("color: #94A3B8; font-weight: normal;")
             self.chk_opt_evenduplex.setChecked(False)
 
@@ -502,45 +511,45 @@ class ServerManagerDialog(QDialog):
         # InstalledDuplex
         if "InstalledDuplex" in opts_out or "Option1" in opts_out:
             if "*True" in opts_out or "*Installed" in opts_out:
-                self.lbl_status_installed_duplex.setText("🟢 Ativado")
+                self.lbl_status_installed_duplex.setText("● Ativado")
                 self.lbl_status_installed_duplex.setStyleSheet("color: #10B981; font-weight: bold;")
                 self.chk_opt_installed_duplex.setChecked(True)
             else:
-                self.lbl_status_installed_duplex.setText("⚪ Desativado / Opcional")
+                self.lbl_status_installed_duplex.setText("● Desativado / Opcional")
                 self.lbl_status_installed_duplex.setStyleSheet("color: #94A3B8; font-weight: normal;")
                 self.chk_opt_installed_duplex.setChecked(False)
         else:
-            self.lbl_status_installed_duplex.setText("⚪ Não listado no driver")
+            self.lbl_status_installed_duplex.setText("● Não listado no driver")
             self.lbl_status_installed_duplex.setStyleSheet("color: #94A3B8; font-weight: normal;")
             self.chk_opt_installed_duplex.setChecked(False)
 
         # LowerTray
         if "LowerTray" in opts_out:
             if "*Installed" in opts_out or "*True" in opts_out:
-                self.lbl_status_lower_tray.setText("🟢 Ativada")
+                self.lbl_status_lower_tray.setText("● Ativada")
                 self.lbl_status_lower_tray.setStyleSheet("color: #10B981; font-weight: bold;")
                 self.chk_opt_lower_tray.setChecked(True)
             else:
-                self.lbl_status_lower_tray.setText("⚪ Desativada")
+                self.lbl_status_lower_tray.setText("● Desativada")
                 self.lbl_status_lower_tray.setStyleSheet("color: #94A3B8; font-weight: normal;")
                 self.chk_opt_lower_tray.setChecked(False)
         else:
-            self.lbl_status_lower_tray.setText("⚪ Não aplicável / Não listado")
+            self.lbl_status_lower_tray.setText("● Não aplicável / Não listado")
             self.lbl_status_lower_tray.setStyleSheet("color: #94A3B8; font-weight: normal;")
             self.chk_opt_lower_tray.setChecked(False)
 
         # sides=two-sided-long-edge
         if "two-sided-long-edge" in opts_out:
             if "*two-sided-long-edge" in opts_out:
-                self.lbl_status_default_duplex.setText("🟢 Padrão Ativo (Borda Longa)")
+                self.lbl_status_default_duplex.setText("● Padrão Ativo (Borda Longa)")
                 self.lbl_status_default_duplex.setStyleSheet("color: #10B981; font-weight: bold;")
                 self.chk_opt_default_duplex.setChecked(True)
             else:
-                self.lbl_status_default_duplex.setText("⚪ Um lado (one-sided)")
+                self.lbl_status_default_duplex.setText("● Um lado (one-sided)")
                 self.lbl_status_default_duplex.setStyleSheet("color: #94A3B8; font-weight: normal;")
                 self.chk_opt_default_duplex.setChecked(False)
         else:
-            self.lbl_status_default_duplex.setText("⚪ Fila sem duplex nativo")
+            self.lbl_status_default_duplex.setText("● Fila sem duplex nativo")
             self.lbl_status_default_duplex.setStyleSheet("color: #94A3B8; font-weight: normal;")
             self.chk_opt_default_duplex.setChecked(False)
 
@@ -591,7 +600,7 @@ class ServerManagerDialog(QDialog):
         full_bash = " && ".join(bash_cmds)
         logger.info(f"Aplicando ajustes de PPD para a fila {queue}: {full_bash}")
 
-        self.lbl_ppd_action_status.setText("⏳ Aplicando ajustes com privilégios de administrador...")
+        self.lbl_ppd_action_status.setText("Aplicando ajustes com privilégios de administrador...")
         self.btn_apply_ppd_tweaks.setEnabled(False)
 
         cmd_exec = f"pkexec bash -c \"{full_bash}\""
@@ -610,11 +619,11 @@ class ServerManagerDialog(QDialog):
                     self.main_app.load_printers()
             else:
                 err = res.stderr.strip() or f"Código: {res.returncode}"
-                self.lbl_ppd_action_status.setText("❌ Erro ao aplicar ajustes.")
+                self.lbl_ppd_action_status.setText("Erro ao aplicar ajustes.")
                 QMessageBox.warning(self, "Aviso", f"Não foi possível concluir os ajustes:\n{err}")
         except Exception as e:
             self.btn_apply_ppd_tweaks.setEnabled(True)
-            self.lbl_ppd_action_status.setText("❌ Falha de execução.")
+            self.lbl_ppd_action_status.setText("Falha de execução.")
             logger.error(f"Erro ao aplicar ajustes de PPD: {e}")
             QMessageBox.critical(self, "Erro", f"Falha ao executar comando:\n{str(e)}")
 

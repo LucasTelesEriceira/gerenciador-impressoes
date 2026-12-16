@@ -1,8 +1,9 @@
 from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QGroupBox, QFormLayout, 
                              QLabel, QLineEdit, QSpinBox, QDoubleSpinBox, QPushButton, QComboBox, QCheckBox, 
-                             QDialogButtonBox, QMessageBox, QApplication)
+                             QDialogButtonBox, QMessageBox, QApplication, QStyle)
 from src.config import load_settings, save_settings, logger
 from src.cups.discovery import get_system_printers
+from src.ui.widgets.icons import apply_button_icon
 
 class SettingsDialog(QDialog):
     def __init__(self, main_app, parent=None):
@@ -44,11 +45,13 @@ class SettingsDialog(QDialog):
         layout_server.addLayout(form_server)
 
         btns_conn_layout = QHBoxLayout()
-        self.btn_test = QPushButton("🔍 Testar Conexão")
+        self.btn_test = QPushButton("Testar Conexão")
+        apply_button_icon(self.btn_test, ["network-connect", "edit-find"], QStyle.SP_DriveNetIcon)
         self.btn_test.clicked.connect(lambda: self.test_connection(silent=False))
         btns_conn_layout.addWidget(self.btn_test)
 
-        self.btn_use_local = QPushButton("💻 Usar Impressoras Locais")
+        self.btn_use_local = QPushButton("Usar Impressoras Locais")
+        apply_button_icon(self.btn_use_local, ["computer", "printer"], QStyle.SP_ComputerIcon)
         self.btn_use_local.clicked.connect(self.use_local_printers)
         btns_conn_layout.addWidget(self.btn_use_local)
 
@@ -131,13 +134,13 @@ class SettingsDialog(QDialog):
 
     def set_status_badge(self, text, status_type):
         if status_type == "connected":
-            self.lbl_server_status.setText(f"🟢 <b>Status: Conectado</b> — {text}")
+            self.lbl_server_status.setText(f"● <b>Status: Conectado</b> — {text}")
             self.lbl_server_status.setStyleSheet("border: 1px solid #10B981; color: #10B981; padding: 8px; border-radius: 6px;")
         elif status_type == "error":
-            self.lbl_server_status.setText(f"🔴 <b>Status: Inacessível</b> — {text}")
+            self.lbl_server_status.setText(f"● <b>Status: Inacessível</b> — {text}")
             self.lbl_server_status.setStyleSheet("border: 1px solid #EF4444; color: #EF4444; padding: 8px; border-radius: 6px;")
         else:
-            self.lbl_server_status.setText(f"⚪ <b>Status: Modo Local</b> — {text}")
+            self.lbl_server_status.setText(f"● <b>Status: Modo Local</b> — {text}")
             self.lbl_server_status.setStyleSheet("border: 1px solid #94A3B8; color: #94A3B8; padding: 8px; border-radius: 6px;")
 
     def on_server_text_changed(self):

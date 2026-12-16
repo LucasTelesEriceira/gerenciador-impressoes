@@ -17,6 +17,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QApplication
 
 # Aliases de compatibilidade para módulos legados
@@ -38,14 +39,58 @@ from src.cups.ppd import (
 )
 from src.workers.printer_loader import PrinterLoaderThread
 from src.workers.preview_worker import PreviewWorkerThread
-from src.workers.print_worker import PrintWorkerThread
+from src.workers.print_worker import PrintWorkerThread, BatchPrintWorkerThread
 from src.workers.updater_worker import UpdateCheckerThread, UpdateDownloadThread
 from src.ui.widgets.drop_zone import DropZoneFrame
+from src.ui.widgets.collapsible_section import CollapsibleSection
 from src.ui.dialogs import (
     HistoryDialog, SettingsDialog, ServerManagerDialog, PrinterInstallerDialog,
     QueueDialog, AboutDialog, ShortcutsDialog
 )
 from src.ui.main_window import PrintManagerApp
+
+
+def _resolve_desktop_file_name():
+    """
+    Resolve o app_id (.desktop sem extensão) para o compositor Wayland / KDE Plasma
+    associar corretamente o ícone da janela e agrupar no ícone fixado da barra de tarefas.
+    """
+    default_id = "gerenciador-impressoes"
+    if not sys.platform.startswith("linux"):
+        return default_id
+
+    apps_dir = os.path.expanduser("~/.local/share/applications")
+    appimage_path = os.environ.get("APPIMAGE", "")
+    if os.path.isdir(apps_dir):
+        ail_match = ""
+        try:
+            for fn in sorted(os.listdir(apps_dir)):
+                if fn.startswith("appimagekit_") and fn.endswith(".desktop"):
+                    full = os.path.join(apps_dir, fn)
+                    with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                        content = f.read()
+                    if (appimage_path and appimage_path in content) or "gerenciador-impressoes" in content.lower():
+                        ail_match = fn[:-8]
+                        if appimage_path and appimage_path in content:
+                            return ail_match
+        except Exception:
+            pass
+        if appimage_path and ail_match:
+            return ail_match
+        if os.path.exists(os.path.join(apps_dir, f"{default_id}.desktop")):
+            return default_id
+        if ail_match:
+            return ail_match
+    return default_id
+
+
+def _find_app_icon():
+    for base in (getattr(sys, "_MEIPASS", None), PROJECT_ROOT, os.getcwd()):
+        if base:
+            candidate = os.path.join(base, "icon.png")
+            if os.path.exists(candidate):
+                return candidate
+    return ""
 
 
 def main():
@@ -58,11 +103,21 @@ def main():
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     app = QApplication(sys.argv)
+    app.setApplicationName("gerenciador-impressoes")
+    app.setApplicationDisplayName("Gerenciador de Impressões Pro")
+    if hasattr(app, "setDesktopFileName"):
+        app.setDesktopFileName(_resolve_desktop_file_name())
+
+    icon_path = _find_app_icon()
+    if icon_path:
+        app.setWindowIcon(QIcon(icon_path))
+
     window = PrintManagerApp()
 
-    # Abrir documento diretamente se passado por argumento (ex: botão direito -> 'Abrir com...')
-    if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]):
-        window.load_selected_file(sys.argv[1])
+    # Abrir 1 ou vários documentos diretamente se passados por argumento (ex: botão direito -> 'Abrir com...')
+    cli_files = [arg for arg in sys.argv[1:] if os.path.isfile(arg)]
+    if cli_files:
+        window.load_selected_files(cli_files, replace=True)
 
     window.show()
     sys.exit(app.exec_())

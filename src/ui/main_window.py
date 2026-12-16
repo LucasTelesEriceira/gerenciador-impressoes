@@ -20,7 +20,7 @@ from PyQt5.QtWidgets import (
     QLabel, QPushButton, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
     QLineEdit, QFileDialog, QMessageBox, QProgressBar, QProgressDialog, QScrollArea,
     QSplitter, QGroupBox, QFrame, QSizePolicy, QAction, QInputDialog,
-    QShortcut, QApplication, QSystemTrayIcon, QStyle, QMenu
+    QShortcut, QApplication, QSystemTrayIcon, QStyle, QMenu, QListWidget, QListWidgetItem
 )
 
 from src.config import (
@@ -38,10 +38,12 @@ from src.cups.ppd import (
 from src.cups.maintenance import format_ink_summary_line
 from src.workers.printer_loader import PrinterLoaderThread
 from src.workers.preview_worker import PreviewWorkerThread
-from src.workers.print_worker import PrintWorkerThread
+from src.workers.print_worker import PrintWorkerThread, BatchPrintWorkerThread
 from src.workers.updater_worker import UpdateCheckerThread, UpdateDownloadThread
 from src.ui.widgets.drop_zone import DropZoneFrame
+from src.ui.widgets.collapsible_section import CollapsibleSection
 from src.ui.widgets.wheel_guard import ensure_global_wheel_guard
+from src.ui.widgets.icons import get_ui_icon, apply_button_icon
 from src.ui.dialogs import (
     HistoryDialog, SettingsDialog, ServerManagerDialog, PrinterInstallerDialog,
     QueueDialog, MaintenanceDialog, AboutDialog, ShortcutsDialog
@@ -54,6 +56,8 @@ class PrintManagerApp(QMainWindow):
     def __init__(self):
         super().__init__()
         self.file_path = ""
+        self.file_queue = []
+        self.active_queue_index = -1
         self.cached_pdf_path = ""
         self.current_page = 1
         self.total_pages = 1
@@ -193,22 +197,22 @@ class PrintManagerApp(QMainWindow):
         left_panel.setSpacing(8)
         left_panel.setContentsMargins(0, 0, 0, 0)
 
-        # 1. Seleção de Documento
+        # 1. Seleção de Documento (1 ou vários arquivos em sequência)
         group_file = QGroupBox("1. Seleção de Documento")
         vbox_file = QVBoxLayout()
-        vbox_file.setContentsMargins(12, 14, 12, 12)
-        vbox_file.setSpacing(10)
+        vbox_file.setContentsMargins(10, 12, 10, 10)
+        vbox_file.setSpacing(8)
 
         self.drop_frame = DropZoneFrame()
         self.drop_frame.setObjectName("drop_frame")
         self.drop_frame.clicked.connect(self.select_file)
-        self.drop_frame.file_dropped.connect(self.load_selected_file)
+        self.drop_frame.files_dropped.connect(self.on_files_dropped)
 
         drop_layout = QVBoxLayout()
-        drop_layout.setContentsMargins(12, 12, 12, 12)
-        drop_layout.setSpacing(4)
+        drop_layout.setContentsMargins(10, 10, 10, 10)
+        drop_layout.setSpacing(3)
 
-        self.lbl_drop_title = QLabel("Arraste e solte seu documento aqui")
+        self.lbl_drop_title = QLabel("Arraste e solte 1 ou vários documentos aqui")
         self.lbl_drop_title.setAlignment(Qt.AlignCenter)
         self.lbl_drop_title.setWordWrap(True)
         self.lbl_drop_title.setStyleSheet("font-size: 13px; font-weight: bold;")
@@ -222,18 +226,42 @@ class PrintManagerApp(QMainWindow):
         drop_layout.addWidget(self.lbl_drop_sub)
         self.drop_frame.setLayout(drop_layout)
 
-        # Linha do Arquivo Selecionado (Esquerda: Nome, Direita: Ícone Lixeira/Remover)
+        # Linha do Arquivo Selecionado (Esquerda: Nome, Direita: + Mais e Remover)
         file_info_layout = QHBoxLayout()
-        file_info_layout.setContentsMargins(2, 4, 2, 2)
-        file_info_layout.setSpacing(8)
+        file_info_layout.setContentsMargins(2, 2, 2, 2)
+        file_info_layout.setSpacing(6)
 
         self.lbl_file = QLabel("Nenhum arquivo selecionado")
         self.lbl_file.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.lbl_file.setStyleSheet("font-weight: bold; font-size: 12px;")
         file_info_layout.addWidget(self.lbl_file, stretch=1)
 
-        self.btn_remove_icon = QPushButton("🗑️ Remover")
-        self.btn_remove_icon.setToolTip("Remover arquivo selecionado (Ctrl+W / Del)")
+        self.btn_add_more_files = QPushButton("Mais")
+        apply_button_icon(self.btn_add_more_files, ["list-add", "document-new"], QStyle.SP_FileDialogNewFolder)
+        self.btn_add_more_files.setToolTip("Adicionar mais arquivos para imprimir em sequência (lote)")
+        self.btn_add_more_files.setCursor(Qt.PointingHandCursor)
+        self.btn_add_more_files.setStyleSheet("""
+            QPushButton {
+                background-color: transparent;
+                color: #0284C7;
+                border: 1px solid #0284C7;
+                border-radius: 4px;
+                padding: 3px 8px;
+                font-weight: bold;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #0284C7;
+                color: white;
+            }
+        """)
+        self.btn_add_more_files.clicked.connect(self.add_more_files)
+        self.btn_add_more_files.setVisible(False)
+        file_info_layout.addWidget(self.btn_add_more_files)
+
+        self.btn_remove_icon = QPushButton("Remover")
+        apply_button_icon(self.btn_remove_icon, ["edit-delete", "user-trash"], QStyle.SP_TrashIcon)
+        self.btn_remove_icon.setToolTip("Remover arquivo(s) selecionado(s) (Ctrl+W / Del)")
         self.btn_remove_icon.setCursor(Qt.PointingHandCursor)
         self.btn_remove_icon.setStyleSheet("""
             QPushButton {
@@ -254,20 +282,96 @@ class PrintManagerApp(QMainWindow):
         self.btn_remove_icon.setVisible(False)
         file_info_layout.addWidget(self.btn_remove_icon)
 
+        # Painel de Fila em Lote (visível somente quando há 2 ou mais arquivos)
+        self.batch_panel = QWidget()
+        batch_layout = QVBoxLayout(self.batch_panel)
+        batch_layout.setContentsMargins(0, 2, 0, 0)
+        batch_layout.setSpacing(5)
+
+        self.lst_batch_files = QListWidget()
+        self.lst_batch_files.setFixedHeight(108)
+        self.lst_batch_files.setToolTip("Clique em um arquivo para pré-visualizar; desmarque para pular na impressão.")
+        self.lst_batch_files.currentRowChanged.connect(self.on_batch_selection_changed)
+        self.lst_batch_files.itemChanged.connect(self.on_batch_item_changed)
+        batch_layout.addWidget(self.lst_batch_files)
+
+        batch_tools = QHBoxLayout()
+        batch_tools.setContentsMargins(0, 0, 0, 0)
+        batch_tools.setSpacing(4)
+
+        btn_b_add = QPushButton("Adicionar")
+        apply_button_icon(btn_b_add, ["list-add"], QStyle.SP_FileIcon)
+        btn_b_add.setCursor(Qt.PointingHandCursor)
+        btn_b_add.setStyleSheet("font-size: 11px; padding: 2px 6px;")
+        btn_b_add.clicked.connect(self.add_more_files)
+        batch_tools.addWidget(btn_b_add)
+
+        btn_b_up = QPushButton("▲")
+        btn_b_up.setToolTip("Mover arquivo para cima na sequência")
+        btn_b_up.setFixedWidth(26)
+        btn_b_up.clicked.connect(lambda: self.move_batch_item(-1))
+        batch_tools.addWidget(btn_b_up)
+
+        btn_b_down = QPushButton("▼")
+        btn_b_down.setToolTip("Mover arquivo para baixo na sequência")
+        btn_b_down.setFixedWidth(26)
+        btn_b_down.clicked.connect(lambda: self.move_batch_item(1))
+        batch_tools.addWidget(btn_b_down)
+
+        btn_b_rem = QPushButton("Remover item")
+        btn_b_rem.setStyleSheet("font-size: 11px; padding: 2px 6px;")
+        btn_b_rem.clicked.connect(self.remove_selected_batch_item)
+        batch_tools.addWidget(btn_b_rem)
+
+        batch_tools.addStretch()
+        batch_layout.addLayout(batch_tools)
+
+        batch_mode_row = QHBoxLayout()
+        batch_mode_row.setContentsMargins(0, 0, 0, 0)
+        batch_mode_row.setSpacing(6)
+        lbl_bmode = QLabel("Envio em lote:")
+        lbl_bmode.setStyleSheet("font-size: 11px; font-weight: bold;")
+        batch_mode_row.addWidget(lbl_bmode)
+
+        self.cb_batch_mode = QComboBox()
+        self.cb_batch_mode.addItems([
+            "Em sequência (1 trabalho por arquivo)",
+            "Unificar em um único PDF",
+        ])
+        self.cb_batch_mode.setToolTip(
+            "Em sequência: envia cada arquivo como um trabalho separado (ideal para frente e verso sem misturar arquivos).\n"
+            "Unificar: junta todas as páginas em um PDF único antes de aplicar Agrupar/Livreto/Salvar."
+        )
+        self.cb_batch_mode.currentIndexChanged.connect(self.update_cost_estimate)
+        batch_mode_row.addWidget(self.cb_batch_mode, stretch=1)
+        batch_layout.addLayout(batch_mode_row)
+
+        self.batch_panel.setVisible(False)
+
         vbox_file.addWidget(self.drop_frame)
         vbox_file.addLayout(file_info_layout)
+        vbox_file.addWidget(self.batch_panel)
         group_file.setLayout(vbox_file)
 
-        # 2. Configurações de Impressão
+        # =====================================================================
+        # 2. Configurações de Impressão — Organizadas em 3 Blocos Progressivos
+        #    Bloco 1 (Essencial): sempre visível, compacto em 2 colunas
+        #    Bloco 2 (Layout, Escala e Margens): recolhível com badge ativo
+        #    Bloco 3 (Mídia, Velocidade e Avançado): recolhível com badge ativo
+        # =====================================================================
         group_opts = QGroupBox("2. Configurações de Impressão")
-        form_opts = QFormLayout()
-        form_opts.setContentsMargins(12, 14, 12, 12)
-        form_opts.setVerticalSpacing(8)
-        form_opts.setHorizontalSpacing(10)
-        form_opts.setLabelAlignment(Qt.AlignLeft)
-        form_opts.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        opts_root = QVBoxLayout()
+        opts_root.setContentsMargins(10, 12, 10, 10)
+        opts_root.setSpacing(8)
 
-        # Seletor de Perfil / Presets Rápidos com botões de Salvar e Excluir
+        # --- BLOCO 1: ESSENCIAL (USO DIÁRIO) ---
+        form_essential = QFormLayout()
+        form_essential.setContentsMargins(0, 0, 0, 0)
+        form_essential.setVerticalSpacing(7)
+        form_essential.setHorizontalSpacing(8)
+        form_essential.setLabelAlignment(Qt.AlignLeft)
+        form_essential.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
         preset_layout = QHBoxLayout()
         preset_layout.setSpacing(6)
         preset_layout.setContentsMargins(0, 0, 0, 0)
@@ -276,7 +380,8 @@ class PrintManagerApp(QMainWindow):
         self.cb_presets.setToolTip("Carrega instantaneamente configurações recomendadas para cada tipo de trabalho.")
         preset_layout.addWidget(self.cb_presets, stretch=1)
 
-        self.btn_save_preset = QPushButton("💾 Salvar")
+        self.btn_save_preset = QPushButton("Salvar")
+        apply_button_icon(self.btn_save_preset, ["document-save"], QStyle.SP_DialogSaveButton)
         self.btn_save_preset.setToolTip("Salvar os parâmetros selecionados como um novo preset customizado")
         self.btn_save_preset.setCursor(Qt.PointingHandCursor)
         self.btn_save_preset.setStyleSheet("""
@@ -295,7 +400,10 @@ class PrintManagerApp(QMainWindow):
         self.btn_save_preset.clicked.connect(self.on_save_preset_clicked)
         preset_layout.addWidget(self.btn_save_preset)
 
-        self.btn_delete_preset = QPushButton("🗑️")
+        self.btn_delete_preset = QPushButton("")
+        apply_button_icon(self.btn_delete_preset, ["edit-delete", "user-trash"], QStyle.SP_TrashIcon)
+        if self.btn_delete_preset.icon().isNull():
+            self.btn_delete_preset.setText("Excluir")
         self.btn_delete_preset.setToolTip("Excluir o preset customizado selecionado")
         self.btn_delete_preset.setCursor(Qt.PointingHandCursor)
         self.btn_delete_preset.setStyleSheet("""
@@ -316,8 +424,7 @@ class PrintManagerApp(QMainWindow):
         self.btn_delete_preset.clicked.connect(self.on_delete_preset_clicked)
         self.btn_delete_preset.setEnabled(False)
         preset_layout.addWidget(self.btn_delete_preset)
-
-        form_opts.addRow("Perfil / Preset:", preset_layout)
+        form_essential.addRow("Perfil / Preset:", preset_layout)
 
         printer_row = QHBoxLayout()
         printer_row.setSpacing(6)
@@ -326,7 +433,8 @@ class PrintManagerApp(QMainWindow):
         self.cb_printers = QComboBox()
         printer_row.addWidget(self.cb_printers, stretch=1)
 
-        self.btn_maintenance = QPushButton("🧴 Tinta / Manut.")
+        self.btn_maintenance = QPushButton("Tinta / Manut.")
+        apply_button_icon(self.btn_maintenance, ["preferences-devices-printer", "printer", "configure"], QStyle.SP_ComputerIcon)
         self.btn_maintenance.setToolTip("Visualizar níveis de tinta/toner e executar manutenção da impressora (Ctrl+M)")
         self.btn_maintenance.setCursor(Qt.PointingHandCursor)
         self.btn_maintenance.setStyleSheet("""
@@ -355,69 +463,108 @@ class PrintManagerApp(QMainWindow):
         self.lbl_ink_summary.setWordWrap(True)
         self.lbl_ink_summary.setVisible(False)
         printer_col.addWidget(self.lbl_ink_summary)
+        form_essential.addRow("Impressora:", printer_col)
 
-        form_opts.addRow("Impressora:", printer_col)
+        opts_root.addLayout(form_essential)
+
+        # Grade compacta 2 colunas com as opções mais usadas no dia a dia
+        quick_grid = QGridLayout()
+        quick_grid.setContentsMargins(0, 2, 0, 2)
+        quick_grid.setHorizontalSpacing(8)
+        quick_grid.setVerticalSpacing(6)
 
         self.sp_copies = QSpinBox()
         self.sp_copies.setRange(1, 999)
-        form_opts.addRow("Quantidade (Cópias):", self.sp_copies)
 
-        self.txt_page_range = QLineEdit()
-        self.txt_page_range.setPlaceholderText("Ex: 1-5, 8, 11-13 (vazio = todas)")
-        self.txt_page_range.editingFinished.connect(self.on_page_range_changed)
-        form_opts.addRow("Páginas Específicas:", self.txt_page_range)
+        self.cb_color = QComboBox()
+        self.cb_color.addItems(["Colorido (Padrão)", "Preto e Branco"])
 
-        self.cb_page_subset = QComboBox()
-        self.cb_page_subset.addItems(["Todas as Páginas", "Apenas Páginas Ímpares", "Apenas Páginas Pares"])
-        self.cb_page_subset.currentIndexChanged.connect(self.on_page_range_changed)
-        form_opts.addRow("Subconjunto:", self.cb_page_subset)
-
-        # Checkboxes de controle avançado de página e renderização
-        chk_layout = QVBoxLayout()
-        chk_layout.setSpacing(4)
-        chk_layout.setContentsMargins(0, 2, 0, 2)
-
-        self.chk_reverse_order = QCheckBox("Inverter ordem das páginas (Decrescente)")
-        self.chk_reverse_order.setToolTip("Imprime as páginas de trás para frente. Ideal para impressoras com saída de papel virada para cima.")
-        self.chk_reverse_order.stateChanged.connect(self.on_page_range_changed)
-        chk_layout.addWidget(self.chk_reverse_order)
-
-        self.chk_mirror_horizontal = QCheckBox("Espelhar horizontalmente (Sublimação / Transfer)")
-        self.chk_mirror_horizontal.setToolTip("Inverte a imagem horizontalmente para estampas térmicas em canecas, camisas e brindes sublimáticos.")
-        self.chk_mirror_horizontal.stateChanged.connect(self.on_setting_changed)
-        chk_layout.addWidget(self.chk_mirror_horizontal)
-
-        self.chk_print_as_image = QCheckBox("Imprimir como Imagem (Evitar erros de fontes)")
-        self.chk_print_as_image.setToolTip("Converte o documento em imagens de 300 DPI antes do envio ao CUPS. Elimina falhas de fontes quebradas e vetores complexos.")
-        chk_layout.addWidget(self.chk_print_as_image)
-
-        lbl_adv_options = QLabel("Opções Avançadas:")
-        lbl_adv_options.setStyleSheet("font-weight: bold; margin-top: 6px; margin-bottom: 2px;")
-        form_opts.addRow(lbl_adv_options)
-        form_opts.addRow(chk_layout)
-
-        self.cb_paper_size = QComboBox()
-        self.cb_paper_size.addItems(["A4", "Carta (Letter)", "A3", "A5", "Ofício (Legal)"])
-        self.cb_paper_size.setCurrentText(self.settings.get("default_paper", "A4"))
-        self.cb_paper_size.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Tamanho do Papel:", self.cb_paper_size)
-
-        self.cb_media_type = QComboBox()
-        self.cb_media_type.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Tipo de Papel:", self.cb_media_type)
-
-        self.cb_tray = QComboBox()
-        form_opts.addRow("Bandeja de Entrada:", self.cb_tray)
+        self.cb_duplex = QComboBox()
+        self.cb_duplex.addItems(["Apenas Frente", "Frente e Verso (Borda Maior)", "Frente e Verso (Borda Menor)"])
 
         self.cb_orientation = QComboBox()
         self.cb_orientation.addItems(["Automático (Padrão)", "Retrato (Vertical)", "Paisagem (Horizontal)"])
         self.cb_orientation.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Orientação:", self.cb_orientation)
+
+        self.cb_paper_size = QComboBox()
+        self.cb_paper_size.addItems(["A4", "Carta (Letter)", "A3", "A5", "A6", "Ofício (Legal)", "Personalizado"])
+        self.cb_paper_size.setCurrentText(self.settings.get("default_paper", "A4"))
+        self.cb_paper_size.currentIndexChanged.connect(self.on_paper_size_changed)
+
+        self.txt_page_range = QLineEdit()
+        self.txt_page_range.setPlaceholderText("Ex: 1-5, 8 (vazio = todas)")
+        self.txt_page_range.editingFinished.connect(self.on_page_range_changed)
+
+        def _make_field_cell(label_text, widget):
+            w = QWidget()
+            v = QVBoxLayout(w)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(2)
+            lbl = QLabel(label_text)
+            lbl.setStyleSheet("font-size: 11px; font-weight: bold;")
+            v.addWidget(lbl)
+            v.addWidget(widget)
+            return w
+
+        quick_grid.addWidget(_make_field_cell("Quantidade (Cópias):", self.sp_copies), 0, 0)
+        quick_grid.addWidget(_make_field_cell("Cores:", self.cb_color), 0, 1)
+        quick_grid.addWidget(_make_field_cell("Frente e Verso:", self.cb_duplex), 1, 0)
+        quick_grid.addWidget(_make_field_cell("Orientação:", self.cb_orientation), 1, 1)
+        quick_grid.addWidget(_make_field_cell("Tamanho do Papel:", self.cb_paper_size), 2, 0)
+        quick_grid.addWidget(_make_field_cell("Páginas Específicas:", self.txt_page_range), 2, 1)
+        quick_grid.setColumnStretch(0, 1)
+        quick_grid.setColumnStretch(1, 1)
+        opts_root.addLayout(quick_grid)
+
+        # Dimensões do Papel Personalizado (exibido só quando 'Personalizado' estiver ativo)
+        self.custom_paper_widget = QWidget()
+        custom_paper_row = QHBoxLayout(self.custom_paper_widget)
+        custom_paper_row.setSpacing(4)
+        custom_paper_row.setContentsMargins(0, 0, 0, 0)
+
+        self.sp_custom_paper_w = QDoubleSpinBox()
+        self.sp_custom_paper_w.setRange(2.0, 120.0)
+        self.sp_custom_paper_w.setSingleStep(0.5)
+        self.sp_custom_paper_w.setDecimals(2)
+        self.sp_custom_paper_w.setValue(10.50)
+        self.sp_custom_paper_w.setSuffix(" cm")
+        self.sp_custom_paper_w.valueChanged.connect(self.on_custom_paper_dims_changed)
+
+        self.sp_custom_paper_h = QDoubleSpinBox()
+        self.sp_custom_paper_h.setRange(2.0, 120.0)
+        self.sp_custom_paper_h.setSingleStep(0.5)
+        self.sp_custom_paper_h.setDecimals(2)
+        self.sp_custom_paper_h.setValue(29.00)
+        self.sp_custom_paper_h.setSuffix(" cm")
+        self.sp_custom_paper_h.valueChanged.connect(self.on_custom_paper_dims_changed)
+
+        btn_swap_paper = QPushButton("⇄")
+        btn_swap_paper.setToolTip("Inverter Largura × Altura")
+        btn_swap_paper.setCursor(Qt.PointingHandCursor)
+        btn_swap_paper.setFixedWidth(28)
+        btn_swap_paper.clicked.connect(self._swap_custom_paper_dims)
+
+        custom_paper_row.addWidget(QLabel("Papel L:"))
+        custom_paper_row.addWidget(self.sp_custom_paper_w, stretch=1)
+        custom_paper_row.addWidget(QLabel("A:"))
+        custom_paper_row.addWidget(self.sp_custom_paper_h, stretch=1)
+        custom_paper_row.addWidget(btn_swap_paper)
+        self.custom_paper_widget.setVisible(self.cb_paper_size.currentText() == "Personalizado")
+        opts_root.addWidget(self.custom_paper_widget)
+
+        # --- BLOCO 2: LAYOUT, ESCALA E MARGENS (RECOLHÍVEL) ---
+        self.sec_layout = CollapsibleSection("Layout, Escala e Margens", expanded=False)
+        form_layout_sec = QFormLayout()
+        form_layout_sec.setContentsMargins(0, 0, 0, 0)
+        form_layout_sec.setVerticalSpacing(7)
+        form_layout_sec.setHorizontalSpacing(8)
+        form_layout_sec.setLabelAlignment(Qt.AlignLeft)
+        form_layout_sec.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.cb_scaling_mode = QComboBox()
         self.cb_scaling_mode.addItems(["Ajustar à Folha (Fit)", "Tamanho Real (100%)", "Reduzir Páginas Grandes", "Escala Personalizada"])
         self.cb_scaling_mode.currentIndexChanged.connect(self.on_scaling_mode_changed)
-        form_opts.addRow("Dimensionamento (Escala):", self.cb_scaling_mode)
+        form_layout_sec.addRow("Dimensionamento:", self.cb_scaling_mode)
 
         self.sp_custom_scale = QSpinBox()
         self.sp_custom_scale.setRange(10, 400)
@@ -425,7 +572,7 @@ class PrintManagerApp(QMainWindow):
         self.sp_custom_scale.setSuffix(" %")
         self.sp_custom_scale.setEnabled(False)
         self.sp_custom_scale.valueChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Porcentagem da Escala:", self.sp_custom_scale)
+        form_layout_sec.addRow("Escala (%):", self.sp_custom_scale)
 
         margins_box = QVBoxLayout()
         margins_box.setSpacing(4)
@@ -472,43 +619,12 @@ class PrintManagerApp(QMainWindow):
             b.clicked.connect(lambda _chk=False, v=val_cm: self.set_uniform_margins(v))
             margins_btns.addWidget(b)
         margins_box.addLayout(margins_btns)
-        form_opts.addRow("Margens da Página:", margins_box)
-
-        self.cb_duplex = QComboBox()
-        self.cb_duplex.addItems(["Apenas Frente", "Frente e Verso (Borda Maior)", "Frente e Verso (Borda Menor)"])
-        form_opts.addRow("Frente e Verso:", self.cb_duplex)
-
-        self.cb_color = QComboBox()
-        self.cb_color.addItems(["Colorido (Padrão)", "Preto e Branco"])
-        form_opts.addRow("Cores:", self.cb_color)
-
-        self.cb_quality = QComboBox()
-        self.cb_quality.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Qualidade de Impressão:", self.cb_quality)
-
-        self.cb_print_speed = QComboBox()
-        self.cb_print_speed.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Velocidade de Impressão:", self.cb_print_speed)
+        form_layout_sec.addRow("Margens:", margins_box)
 
         self.cb_nup = QComboBox()
         self.cb_nup.addItems(["1 por folha", "2 por folha", "4 por folha", "6 por folha", "9 por folha", "16 por folha"])
         self.cb_nup.currentIndexChanged.connect(self.on_nup_changed)
-        form_opts.addRow("Agrupar (Slides/N-Up):", self.cb_nup)
-
-        self.cb_poster = QComboBox()
-        self.cb_poster.addItems(["Desativado", "Cartaz 2x2 (4 folhas)", "Cartaz 3x3 (9 folhas)", "Cartaz 4x4 (16 folhas)"])
-        self.cb_poster.currentIndexChanged.connect(self.on_poster_changed)
-        form_opts.addRow("Modo Cartaz (Pôster):", self.cb_poster)
-
-        self.sp_poster_overlap = QDoubleSpinBox()
-        self.sp_poster_overlap.setRange(0.0, 50.0)
-        self.sp_poster_overlap.setSingleStep(1.0)
-        self.sp_poster_overlap.setValue(5.0)
-        self.sp_poster_overlap.setSuffix(" mm")
-        self.sp_poster_overlap.setToolTip("Margem de sobreposição nas emendas das folhas para passar cola ou fita adesiva.")
-        self.sp_poster_overlap.setEnabled(False)
-        self.sp_poster_overlap.valueChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Sobreposição do Cartaz:", self.sp_poster_overlap)
+        form_layout_sec.addRow("Agrupar (N-Up):", self.cb_nup)
 
         self.cb_booklet = QComboBox()
         self.cb_booklet.addItems([
@@ -522,7 +638,22 @@ class PrintManagerApp(QMainWindow):
             "No modo completo, configura automaticamente Frente e Verso (Borda Menor)."
         )
         self.cb_booklet.currentIndexChanged.connect(self.on_booklet_changed)
-        form_opts.addRow("Modo Livreto (Booklet):", self.cb_booklet)
+        form_layout_sec.addRow("Modo Livreto:", self.cb_booklet)
+
+        self.cb_poster = QComboBox()
+        self.cb_poster.addItems(["Desativado", "Cartaz 2x2 (4 folhas)", "Cartaz 3x3 (9 folhas)", "Cartaz 4x4 (16 folhas)"])
+        self.cb_poster.currentIndexChanged.connect(self.on_poster_changed)
+        form_layout_sec.addRow("Modo Cartaz:", self.cb_poster)
+
+        self.sp_poster_overlap = QDoubleSpinBox()
+        self.sp_poster_overlap.setRange(0.0, 50.0)
+        self.sp_poster_overlap.setSingleStep(1.0)
+        self.sp_poster_overlap.setValue(5.0)
+        self.sp_poster_overlap.setSuffix(" mm")
+        self.sp_poster_overlap.setToolTip("Margem de sobreposição nas emendas das folhas para passar cola ou fita adesiva.")
+        self.sp_poster_overlap.setEnabled(False)
+        self.sp_poster_overlap.valueChanged.connect(self.on_setting_changed)
+        form_layout_sec.addRow("Sobreposição:", self.sp_poster_overlap)
 
         self.cb_cut_marks = QComboBox()
         self.cb_cut_marks.addItems([
@@ -534,9 +665,66 @@ class PrintManagerApp(QMainWindow):
         ])
         self.cb_cut_marks.setToolTip("Adiciona guias de refile e marcas de corte nos cantos ou contornos das páginas/células para guilhotina e estilete.")
         self.cb_cut_marks.currentIndexChanged.connect(self.on_setting_changed)
-        form_opts.addRow("Marcas de Corte / Refile:", self.cb_cut_marks)
+        form_layout_sec.addRow("Marcas de Corte:", self.cb_cut_marks)
 
-        # Política de expansão uniforme para que TODOS os inputs tenham a mesma largura perfeita
+        self.sec_layout.content_layout.addLayout(form_layout_sec)
+        opts_root.addWidget(self.sec_layout)
+
+        # --- BLOCO 3: MÍDIA, VELOCIDADE E AVANÇADO (RECOLHÍVEL) ---
+        self.sec_advanced = CollapsibleSection("Mídia, Velocidade e Avançado", expanded=False)
+        form_adv_sec = QFormLayout()
+        form_adv_sec.setContentsMargins(0, 0, 0, 0)
+        form_adv_sec.setVerticalSpacing(7)
+        form_adv_sec.setHorizontalSpacing(8)
+        form_adv_sec.setLabelAlignment(Qt.AlignLeft)
+        form_adv_sec.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        self.cb_media_type = QComboBox()
+        self.cb_media_type.currentIndexChanged.connect(self.on_setting_changed)
+        form_adv_sec.addRow("Tipo de Papel:", self.cb_media_type)
+
+        self.cb_quality = QComboBox()
+        self.cb_quality.currentIndexChanged.connect(self.on_setting_changed)
+        form_adv_sec.addRow("Qualidade:", self.cb_quality)
+
+        self.cb_print_speed = QComboBox()
+        self.cb_print_speed.currentIndexChanged.connect(self.on_setting_changed)
+        form_adv_sec.addRow("Velocidade:", self.cb_print_speed)
+
+        self.cb_tray = QComboBox()
+        self.cb_tray.currentIndexChanged.connect(self.update_section_summaries)
+        form_adv_sec.addRow("Bandeja:", self.cb_tray)
+
+        self.cb_page_subset = QComboBox()
+        self.cb_page_subset.addItems(["Todas as Páginas", "Apenas Páginas Ímpares", "Apenas Páginas Pares"])
+        self.cb_page_subset.currentIndexChanged.connect(self.on_page_range_changed)
+        form_adv_sec.addRow("Subconjunto:", self.cb_page_subset)
+
+        self.sec_advanced.content_layout.addLayout(form_adv_sec)
+
+        chk_layout = QVBoxLayout()
+        chk_layout.setSpacing(4)
+        chk_layout.setContentsMargins(0, 4, 0, 0)
+
+        self.chk_reverse_order = QCheckBox("Inverter ordem das páginas (Decrescente)")
+        self.chk_reverse_order.setToolTip("Imprime as páginas de trás para frente. Ideal para impressoras com saída de papel virada para cima.")
+        self.chk_reverse_order.stateChanged.connect(self.on_page_range_changed)
+        chk_layout.addWidget(self.chk_reverse_order)
+
+        self.chk_mirror_horizontal = QCheckBox("Espelhar horizontalmente (Sublimação / Transfer)")
+        self.chk_mirror_horizontal.setToolTip("Inverte a imagem horizontalmente para estampas térmicas em canecas, camisas e brindes sublimáticos.")
+        self.chk_mirror_horizontal.stateChanged.connect(self.on_setting_changed)
+        chk_layout.addWidget(self.chk_mirror_horizontal)
+
+        self.chk_print_as_image = QCheckBox("Imprimir como Imagem (Evitar erros de fontes)")
+        self.chk_print_as_image.setToolTip("Converte o documento em imagens de 300 DPI antes do envio ao CUPS. Elimina falhas de fontes quebradas e vetores complexos.")
+        self.chk_print_as_image.stateChanged.connect(self.update_section_summaries)
+        chk_layout.addWidget(self.chk_print_as_image)
+
+        self.sec_advanced.content_layout.addLayout(chk_layout)
+        opts_root.addWidget(self.sec_advanced)
+
+        # Política de expansão uniforme para que TODOS os inputs tenham boa largura
         for widget in [
             self.cb_printers, self.sp_copies, self.txt_page_range, self.cb_page_subset,
             self.cb_paper_size, self.cb_media_type, self.cb_tray, self.cb_orientation,
@@ -546,7 +734,7 @@ class PrintManagerApp(QMainWindow):
         ]:
             widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
-        group_opts.setLayout(form_opts)
+        group_opts.setLayout(opts_root)
 
         # ScrollArea elegante para as seções de seleção e configuração
         # Permite que a janela diminua livremente sem estourar em monitores 768p ou com escala do Plasma
@@ -572,7 +760,7 @@ class PrintManagerApp(QMainWindow):
         bottom_panel.setContentsMargins(0, 4, 0, 0)
         bottom_panel.setSpacing(6)
 
-        self.lbl_cost_estimate = QLabel("📄 Folhas estimadas: --  |  💰 Custo estimado: --")
+        self.lbl_cost_estimate = QLabel("Folhas estimadas: --  |  Custo estimado: --")
         self.lbl_cost_estimate.setAlignment(Qt.AlignCenter)
         self.lbl_cost_estimate.setWordWrap(True)
         self.lbl_cost_estimate.setStyleSheet("""
@@ -709,6 +897,7 @@ class PrintManagerApp(QMainWindow):
         self.setup_shortcuts()
         self.update_usable_area_label()
         self.on_printer_changed()
+        self.update_section_summaries()
 
     def create_menu_bar(self):
         menubar = self.menuBar()
@@ -753,7 +942,7 @@ class PrintManagerApp(QMainWindow):
         act_queue.triggered.connect(self.open_queue_dialog)
         menu_tools.addAction(act_queue)
 
-        act_maint = QAction("🧴 &Manutenção e Níveis de Tinta...", self)
+        act_maint = QAction(get_ui_icon(["preferences-devices-printer", "printer"]), "&Manutenção e Níveis de Tinta...", self)
         act_maint.setShortcut("Ctrl+M")
         act_maint.triggered.connect(self.open_maintenance_dialog)
         menu_tools.addAction(act_maint)
@@ -764,7 +953,7 @@ class PrintManagerApp(QMainWindow):
 
         if sys.platform.startswith("linux"):
             menu_tools.addSeparator()
-            act_integrate = QAction("📦 &Integrar ao Sistema (Atalho e Menu 'Abrir com')...", self)
+            act_integrate = QAction(get_ui_icon(["system-software-install", "applications-system"]), "&Integrar ao Sistema (Atalho e Menu 'Abrir com')...", self)
             act_integrate.triggered.connect(lambda: self.integrate_with_system(silent=False))
             menu_tools.addAction(act_integrate)
 
@@ -983,6 +1172,7 @@ class PrintManagerApp(QMainWindow):
         self.update_media_types(printer, target_server)
         self.update_speeds(printer, target_server)
         self.refresh_ink_summary(printer, target_server)
+        self.update_section_summaries()
 
     def refresh_ink_summary(self, printer_name="", cups_server=""):
         if not hasattr(self, "lbl_ink_summary"):
@@ -1036,69 +1226,216 @@ class PrintManagerApp(QMainWindow):
         QShortcut(QKeySequence(Qt.Key_PageUp), self, self.prev_page)
         QShortcut(QKeySequence(Qt.Key_PageDown), self, self.next_page)
 
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls:
-                path = urls[0].toLocalFile()
+    def _extract_valid_dropped_paths(self, mime_data):
+        if not mime_data or not mime_data.hasUrls():
+            return []
+        valid = []
+        for url in mime_data.urls():
+            path = url.toLocalFile()
+            if path and os.path.isfile(path):
                 ext = os.path.splitext(path)[1].lower()
                 if ext in SUPPORTED_EXTENSIONS:
-                    event.acceptProposedAction()
-                    return
+                    valid.append(path)
+        return valid
+
+    def dragEnterEvent(self, event):
+        if self._extract_valid_dropped_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
         event.ignore()
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls:
-                path = urls[0].toLocalFile()
-                if os.path.exists(path):
-                    self.load_selected_file(path)
-                    event.acceptProposedAction()
+        paths = self._extract_valid_dropped_paths(event.mimeData())
+        if paths:
+            self.on_files_dropped(paths)
+            event.acceptProposedAction()
+
+    def on_files_dropped(self, paths):
+        if not paths:
+            return
+        # Se já estamos em modo lote (>=2 arquivos) ou se o usuário soltou vários, adiciona/monta lote;
+        # se há 0 ou 1 arquivo e soltou 1 arquivo novo, substitui (comportamento tradicional)
+        if len(self.file_queue) >= 2:
+            self.load_selected_files(paths, replace=False)
+        else:
+            self.load_selected_files(paths, replace=True)
+
+    def _probe_pdf_pages(self, path):
+        if path and path.lower().endswith(".pdf") and os.path.exists(path):
+            try:
+                return len(PdfReader(path).pages)
+            except Exception:
+                return 0
+        return 0
 
     def load_selected_file(self, path):
         if path:
-            self.file_path = path
-            self.cached_pdf_path = path if path.lower().endswith('.pdf') else ""
-            filename = os.path.basename(path)
-            self.lbl_file.setText(f"Arquivo: {filename}")
-            self.lbl_drop_title.setText(filename)
-            self.lbl_drop_sub.setText("Clique ou arraste outro arquivo para substituir")
-            self.btn_remove_icon.setVisible(True)
-            self.current_page = 1
+            self.load_selected_files([path], replace=True)
 
-            if self.cached_pdf_path and os.path.exists(self.cached_pdf_path):
-                try:
-                    reader = PdfReader(self.cached_pdf_path)
-                    self.doc_total_pages = len(reader.pages)
-                except Exception:
-                    self.doc_total_pages = 0
-            else:
-                self.doc_total_pages = 0
+    def load_selected_files(self, paths, replace=True):
+        valid_paths = [p for p in (paths or []) if p and os.path.isfile(p)]
+        if not valid_paths:
+            return
 
-            self.on_nup_changed()
+        if replace:
+            self.file_queue = []
+            self.active_queue_index = -1
+
+        existing = {item["path"] for item in self.file_queue}
+        first_added_idx = None
+        for p in valid_paths:
+            if p in existing:
+                continue
+            cached = p if p.lower().endswith(".pdf") else ""
+            pages = self._probe_pdf_pages(cached) if cached else 0
+            self.file_queue.append({
+                "path": p,
+                "cached_pdf": cached,
+                "pages": pages,
+                "enabled": True,
+            })
+            existing.add(p)
+            if first_added_idx is None:
+                first_added_idx = len(self.file_queue) - 1
+
+        if not self.file_queue:
+            return
+
+        target_idx = 0 if replace else (first_added_idx if first_added_idx is not None else max(0, self.active_queue_index))
+        self._refresh_batch_ui(select_row=target_idx)
+        self._activate_queue_index(target_idx)
+
+    def _refresh_batch_ui(self, select_row=None):
+        count = len(self.file_queue)
+        is_batch = count >= 2
+
+        if hasattr(self, "batch_panel"):
+            self.batch_panel.setVisible(is_batch)
+        if hasattr(self, "btn_add_more_files"):
+            self.btn_add_more_files.setVisible(count == 1)
+        if hasattr(self, "btn_remove_icon"):
+            self.btn_remove_icon.setVisible(count >= 1)
+            self.btn_remove_icon.setText("Limpar" if is_batch else "Remover")
+
+        if hasattr(self, "lst_batch_files"):
+            self.lst_batch_files.blockSignals(True)
+            self.lst_batch_files.clear()
+            for idx, entry in enumerate(self.file_queue):
+                fname = os.path.basename(entry["path"])
+                p_txt = f" ({entry['pages']} págs)" if entry["pages"] > 0 else ""
+                item = QListWidgetItem(f"{idx + 1}. {fname}{p_txt}")
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked if entry.get("enabled", True) else Qt.Unchecked)
+                item.setToolTip(entry["path"])
+                self.lst_batch_files.addItem(item)
+            if select_row is not None and 0 <= select_row < count:
+                self.lst_batch_files.setCurrentRow(select_row)
+            elif 0 <= self.active_queue_index < count:
+                self.lst_batch_files.setCurrentRow(self.active_queue_index)
+            self.lst_batch_files.blockSignals(False)
+
+        self._update_file_header_labels()
+        self._update_action_button_label()
+
+    def _update_file_header_labels(self):
+        count = len(self.file_queue)
+        if count == 0:
+            self.lbl_file.setText("Nenhum arquivo selecionado")
+            self.lbl_drop_title.setText("Arraste e solte 1 ou vários documentos aqui")
+            self.lbl_drop_sub.setText("ou clique para selecionar (PDF, Word, Planilhas, Slides, TXT)")
+            return
+
+        active_name = os.path.basename(self.file_path) if self.file_path else os.path.basename(self.file_queue[0]["path"])
+        if count == 1:
+            self.lbl_file.setText(f"Arquivo: {active_name}")
+            self.lbl_drop_title.setText(active_name)
+            self.lbl_drop_sub.setText("Clique ou arraste outro arquivo (ou vários para lote)")
+        else:
+            enabled_count = len(self._get_enabled_batch_files())
+            self.lbl_file.setText(f"Lote: {enabled_count}/{count} selecionado(s) · Prévia: {active_name}")
+            self.lbl_drop_title.setText(f"{count} documentos na fila de impressão")
+            self.lbl_drop_sub.setText("Arraste mais arquivos para adicionar ou clique em um item abaixo")
+
+    def _update_action_button_label(self):
+        if not hasattr(self, "btn_action") or not self.btn_action.isEnabled():
+            return
+        enabled_files = self._get_enabled_batch_files()
+        if len(enabled_files) >= 2:
+            self.btn_action.setText(f"PROCESSAR E IMPRIMIR LOTE ({len(enabled_files)} arquivos) (Ctrl+P)")
+        else:
+            self.btn_action.setText("PROCESSAR E IMPRIMIR (Ctrl+P)")
+
+    def _activate_queue_index(self, idx):
+        if idx < 0 or idx >= len(self.file_queue):
+            return
+        self.active_queue_index = idx
+        entry = self.file_queue[idx]
+        self.file_path = entry["path"]
+        self.cached_pdf_path = entry.get("cached_pdf", "")
+        self.doc_total_pages = entry.get("pages", 0)
+        self.current_page = 1
+        self._update_file_header_labels()
+        self.on_nup_changed()
+        self.update_cost_estimate()
+
+    def on_batch_selection_changed(self, row):
+        if 0 <= row < len(self.file_queue) and row != self.active_queue_index:
+            self._activate_queue_index(row)
+
+    def on_batch_item_changed(self, item):
+        row = self.lst_batch_files.row(item)
+        if 0 <= row < len(self.file_queue):
+            self.file_queue[row]["enabled"] = (item.checkState() == Qt.Checked)
+            self._update_file_header_labels()
+            self._update_action_button_label()
             self.update_cost_estimate()
+
+    def move_batch_item(self, delta):
+        row = self.lst_batch_files.currentRow()
+        new_row = row + delta
+        if row < 0 or new_row < 0 or new_row >= len(self.file_queue):
+            return
+        self.file_queue[row], self.file_queue[new_row] = self.file_queue[new_row], self.file_queue[row]
+        if self.active_queue_index == row:
+            self.active_queue_index = new_row
+        elif self.active_queue_index == new_row:
+            self.active_queue_index = row
+        self._refresh_batch_ui(select_row=new_row)
+
+    def remove_selected_batch_item(self):
+        row = self.lst_batch_files.currentRow()
+        if row < 0 or row >= len(self.file_queue):
+            return
+        self.file_queue.pop(row)
+        if not self.file_queue:
+            self.clear_selected_file()
+            return
+        new_idx = min(row, len(self.file_queue) - 1)
+        self._refresh_batch_ui(select_row=new_idx)
+        self._activate_queue_index(new_idx)
+
+    def _get_enabled_batch_files(self):
+        return [item["path"] for item in self.file_queue if item.get("enabled", True)]
 
     def clear_selected_file(self):
         self.file_path = ""
+        self.file_queue = []
+        self.active_queue_index = -1
         self.cached_pdf_path = ""
         self.current_preview_img = ""
         self.current_page = 1
         self.total_pages = 1
         self.doc_total_pages = 0
 
-        self.lbl_file.setText("Nenhum arquivo selecionado")
-        self.lbl_drop_title.setText("Arraste e solte seu documento aqui")
-        self.lbl_drop_sub.setText("ou clique para selecionar (PDF, Word, Planilhas, Slides, TXT)")
         self.lbl_preview.setPixmap(QPixmap())
         self.lbl_preview.setText("Selecione ou arraste um documento para visualizar a prévia")
         self.lbl_page_info.setText("Página 0 de 0")
-        self.lbl_cost_estimate.setText("📄 Folhas estimadas: --  |  💰 Custo estimado: --")
+        self.lbl_cost_estimate.setText("Folhas estimadas: --  |  Custo estimado: --")
         self.btn_prev_page.setEnabled(False)
         self.btn_next_page.setEnabled(False)
-        self.btn_remove_icon.setVisible(False)
+        self._refresh_batch_ui()
 
-    def select_file(self):
+    def _open_files_dialog(self, title="Selecione 1 ou Mais Documentos"):
         default_dir = os.path.expanduser("~/Documentos/")
         if not os.path.exists(default_dir):
             default_dir = os.path.expanduser("~/")
@@ -1111,15 +1448,24 @@ class PrintManagerApp(QMainWindow):
             "Apresentações de Slides (*.pptx *.ppt *.odp);;"
             "Todos os Arquivos (*)"
         )
-        path, _ = QFileDialog.getOpenFileName(
+        paths, _ = QFileDialog.getOpenFileNames(
             self,
-            "Selecione o Documento",
+            title,
             default_dir,
             filters,
             options=QFileDialog.DontUseNativeDialog
         )
-        if path:
-            self.load_selected_file(path)
+        return paths or []
+
+    def select_file(self):
+        paths = self._open_files_dialog("Selecione 1 ou Mais Documentos")
+        if paths:
+            self.load_selected_files(paths, replace=True)
+
+    def add_more_files(self):
+        paths = self._open_files_dialog("Adicionar Arquivos ao Lote de Impressão")
+        if paths:
+            self.load_selected_files(paths, replace=False)
 
     def apply_theme(self):
         palette = self.palette()
@@ -1218,6 +1564,7 @@ class PrintManagerApp(QMainWindow):
     def on_scaling_mode_changed(self):
         is_custom = (self.cb_scaling_mode.currentText() == "Escala Personalizada")
         self.sp_custom_scale.setEnabled(is_custom)
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
 
@@ -1245,6 +1592,7 @@ class PrintManagerApp(QMainWindow):
             self.cb_orientation.setCurrentText(target_orient)
             self.cb_orientation.blockSignals(False)
 
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
         self.update_cost_estimate()
@@ -1260,8 +1608,10 @@ class PrintManagerApp(QMainWindow):
         else:
             self.cb_nup.setEnabled(True)
 
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
+        self.update_cost_estimate()
 
     def on_booklet_changed(self):
         booklet = self.cb_booklet.currentText()
@@ -1292,9 +1642,40 @@ class PrintManagerApp(QMainWindow):
             for w in widgets:
                 w.blockSignals(False)
 
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
         self.update_cost_estimate()
+
+    def _get_custom_paper_mm(self):
+        if hasattr(self, "cb_paper_size") and self.cb_paper_size.currentText() == "Personalizado":
+            return (
+                round(self.sp_custom_paper_w.value() * 10.0, 2),
+                round(self.sp_custom_paper_h.value() * 10.0, 2),
+            )
+        return (None, None)
+
+    def on_paper_size_changed(self):
+        is_custom = (self.cb_paper_size.currentText() == "Personalizado")
+        if hasattr(self, "custom_paper_widget"):
+            self.custom_paper_widget.setVisible(is_custom)
+        self.on_setting_changed()
+
+    def on_custom_paper_dims_changed(self):
+        self.update_usable_area_label()
+        if self.file_path:
+            self.load_preview()
+
+    def _swap_custom_paper_dims(self):
+        w_val = self.sp_custom_paper_w.value()
+        h_val = self.sp_custom_paper_h.value()
+        self.sp_custom_paper_w.blockSignals(True)
+        self.sp_custom_paper_h.blockSignals(True)
+        self.sp_custom_paper_w.setValue(h_val)
+        self.sp_custom_paper_h.setValue(w_val)
+        self.sp_custom_paper_w.blockSignals(False)
+        self.sp_custom_paper_h.blockSignals(False)
+        self.on_custom_paper_dims_changed()
 
     def _get_margins_mm(self):
         return {
@@ -1314,14 +1695,88 @@ class PrintManagerApp(QMainWindow):
 
     def on_margin_changed(self):
         self.update_usable_area_label()
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
+
+    def update_section_summaries(self):
+        """Atualiza os badges de resumo nos cabeçalhos das seções recolhíveis."""
+        if hasattr(self, "sec_layout"):
+            layout_tags = []
+            booklet = self.cb_booklet.currentText()
+            poster = self.cb_poster.currentText()
+            nup = self.cb_nup.currentText()
+            scale_mode = self.cb_scaling_mode.currentText()
+            cut_marks = self.cb_cut_marks.currentText()
+
+            if booklet and booklet != "Desativado":
+                layout_tags.append("Livreto")
+            elif poster and poster != "Desativado":
+                layout_tags.append(poster.split("(")[0].strip())
+            elif nup and nup != "1 por folha":
+                layout_tags.append(nup)
+
+            if scale_mode == "Escala Personalizada":
+                layout_tags.append(f"{self.sp_custom_scale.value()}%")
+            elif scale_mode != "Ajustar à Folha (Fit)":
+                layout_tags.append(scale_mode.split("(")[0].strip())
+
+            m_vals = (
+                self.sp_margin_left.value(),
+                self.sp_margin_right.value(),
+                self.sp_margin_top.value(),
+                self.sp_margin_bottom.value(),
+            )
+            if any(abs(v - 0.50) > 0.005 for v in m_vals):
+                if len({round(v, 2) for v in m_vals}) == 1:
+                    layout_tags.append(f"Marg. {m_vals[0]:.2f}cm".replace(".", ","))
+                else:
+                    layout_tags.append("Margens custom")
+
+            if cut_marks and cut_marks != "Desativado":
+                layout_tags.append("Corte")
+
+            if layout_tags:
+                self.sec_layout.set_summary(" · ".join(layout_tags[:3]), highlighted=True)
+            else:
+                self.sec_layout.set_summary("Padrão", highlighted=False)
+
+        if hasattr(self, "sec_advanced"):
+            adv_tags = []
+            media_txt = self.cb_media_type.currentText()
+            if media_txt and "comum" not in media_txt.lower() and "padrão" not in media_txt.lower():
+                adv_tags.append(media_txt.split("(")[0].strip())
+
+            qual_txt = self.cb_quality.currentText()
+            if qual_txt and "normal" not in qual_txt.lower():
+                adv_tags.append(qual_txt.split("(")[0].strip())
+
+            spd_txt = self.cb_print_speed.currentText()
+            if spd_txt and "normal" not in spd_txt.lower():
+                adv_tags.append(spd_txt.split("(")[0].strip())
+
+            subset = self.cb_page_subset.currentText()
+            if subset and "todas" not in subset.lower():
+                adv_tags.append("Ímpares" if "ímpar" in subset.lower() else "Pares")
+
+            if self.chk_mirror_horizontal.isChecked():
+                adv_tags.append("Espelhado")
+            if self.chk_print_as_image.isChecked():
+                adv_tags.append("Imagem")
+            if self.chk_reverse_order.isChecked():
+                adv_tags.append("Inverso")
+
+            if adv_tags:
+                self.sec_advanced.set_summary(" · ".join(adv_tags[:3]), highlighted=True)
+            else:
+                self.sec_advanced.set_summary("Padrão", highlighted=False)
 
     def update_usable_area_label(self, paper_w_mm=None, paper_h_mm=None):
         if not hasattr(self, "lbl_usable_area"):
             return
         if paper_w_mm is None or paper_h_mm is None:
-            pw_pt, ph_pt = get_paper_size_pts(self.cb_paper_size.currentText())
+            cw_mm, ch_mm = self._get_custom_paper_mm()
+            pw_pt, ph_pt = get_paper_size_pts(self.cb_paper_size.currentText(), custom_w_mm=cw_mm, custom_h_mm=ch_mm)
             orient = self.cb_orientation.currentText()
             if "Paisagem" in orient:
                 pw_pt, ph_pt = max(pw_pt, ph_pt), min(pw_pt, ph_pt)
@@ -1336,13 +1791,14 @@ class PrintManagerApp(QMainWindow):
         full_w_cm = paper_w_mm / 10.0
         full_h_cm = paper_h_mm / 10.0
         txt = (
-            f"📐 Área útil: {usable_w_cm:.2f} × {usable_h_cm:.2f} cm  "
+            f"Área útil: {usable_w_cm:.2f} × {usable_h_cm:.2f} cm  "
             f"(Papel: {full_w_cm:.2f} × {full_h_cm:.2f} cm)"
         ).replace(".", ",")
         self.lbl_usable_area.setText(txt)
 
     def on_setting_changed(self):
         self.update_usable_area_label()
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
         self.update_cost_estimate()
@@ -1358,74 +1814,82 @@ class PrintManagerApp(QMainWindow):
           - Quantidade de cópias
           - Tipo de cor (Colorido vs P&B) e tipo de papel
         """
-        if not self.file_path:
-            self.lbl_cost_estimate.setText("📄 Folhas estimadas: --  |  💰 Custo estimado: --")
+        if not self.file_path and not self.file_queue:
+            self.lbl_cost_estimate.setText("Folhas estimadas: --  |  Custo estimado: --")
             return
 
-        total_doc_p = self.doc_total_pages
-        if total_doc_p <= 0:
-            if self.cached_pdf_path and os.path.exists(self.cached_pdf_path):
-                try:
-                    reader = PdfReader(self.cached_pdf_path)
-                    total_doc_p = len(reader.pages)
-                    self.doc_total_pages = total_doc_p
-                except Exception:
-                    pass
+        enabled_items = [item for item in self.file_queue if item.get("enabled", True)]
+        is_batch = len(enabled_items) >= 2
+
+        if is_batch:
+            known_pages = [item["pages"] for item in enabled_items if item.get("pages", 0) > 0]
+            unknown_count = len(enabled_items) - len(known_pages)
+            if not known_pages:
+                self.lbl_cost_estimate.setText(f"Lote: {len(enabled_items)} arquivos (páginas serão calculadas no envio)")
+                return
+            total_doc_p = sum(known_pages)
+        else:
+            unknown_count = 0
+            total_doc_p = self.doc_total_pages
+            if total_doc_p <= 0:
+                if self.cached_pdf_path and os.path.exists(self.cached_pdf_path):
+                    try:
+                        reader = PdfReader(self.cached_pdf_path)
+                        total_doc_p = len(reader.pages)
+                        self.doc_total_pages = total_doc_p
+                    except Exception:
+                        pass
 
         if total_doc_p <= 0:
-            self.lbl_cost_estimate.setText("📄 Calculando consumo de papel e custos...")
+            self.lbl_cost_estimate.setText("Calculando consumo de papel e custos...")
             return
 
         page_range = self.txt_page_range.text().strip()
         page_subset = self.cb_page_subset.currentText()
-        selected_pages = parse_page_range(page_range, total_doc_p, subset=page_subset)
-        count_pages = len(selected_pages)
-
-        if count_pages == 0:
-            self.lbl_cost_estimate.setText("📄 Nenhuma página no intervalo selecionado")
-            return
-
         booklet = self.cb_booklet.currentText() if hasattr(self, "cb_booklet") else "Desativado"
         poster = self.cb_poster.currentText()
         nup = self.cb_nup.currentText()
-
-        if booklet and booklet != "Desativado":
-            virtual_sheets = len(compute_booklet_sheet_pairs(count_pages, booklet))
-        elif poster and poster != "Desativado":
-            if "2x2" in poster:
-                sheets_per_page = 4
-            elif "3x3" in poster:
-                sheets_per_page = 9
-            elif "4x4" in poster:
-                sheets_per_page = 16
-            else:
-                sheets_per_page = 1
-            virtual_sheets = count_pages * sheets_per_page
-        elif nup and nup != "1 por folha":
-            n_val = 1
-            if "2 por folha" in nup:
-                n_val = 2
-            elif "4 por folha" in nup:
-                n_val = 4
-            elif "6 por folha" in nup:
-                n_val = 6
-            elif "9 por folha" in nup:
-                n_val = 9
-            elif "16 por folha" in nup:
-                n_val = 16
-            import math
-            virtual_sheets = math.ceil(count_pages / n_val)
-        else:
-            virtual_sheets = count_pages
-
         copies = max(1, self.sp_copies.value())
         is_duplex = ("Frente e Verso" in self.cb_duplex.currentText())
 
         import math
-        if is_duplex:
-            physical_sheets_per_copy = math.ceil(virtual_sheets / 2.0)
+
+        def _calc_doc_sheets(doc_pages_total):
+            sel = parse_page_range(page_range, doc_pages_total, subset=page_subset)
+            c_p = len(sel)
+            if c_p == 0:
+                return 0, 0
+            if booklet and booklet != "Desativado":
+                v_sh = len(compute_booklet_sheet_pairs(c_p, booklet))
+            elif poster and poster != "Desativado":
+                m_p = 4 if "2x2" in poster else (9 if "3x3" in poster else (16 if "4x4" in poster else 1))
+                v_sh = c_p * m_p
+            elif nup and nup != "1 por folha":
+                n_v = int(nup.split()[0]) if nup.split()[0].isdigit() else 1
+                v_sh = math.ceil(c_p / max(1, n_v))
+            else:
+                v_sh = c_p
+            p_sh = math.ceil(v_sh / 2.0) if is_duplex else v_sh
+            return v_sh, p_sh
+
+        is_merge_batch = (
+            is_batch and hasattr(self, "cb_batch_mode") and self.cb_batch_mode.currentIndex() == 1
+        )
+
+        if is_batch and not is_merge_batch:
+            virtual_sheets = 0
+            physical_sheets_per_copy = 0
+            for item in enabled_items:
+                if item.get("pages", 0) > 0:
+                    v_i, p_i = _calc_doc_sheets(item["pages"])
+                    virtual_sheets += v_i
+                    physical_sheets_per_copy += p_i
         else:
-            physical_sheets_per_copy = virtual_sheets
+            virtual_sheets, physical_sheets_per_copy = _calc_doc_sheets(total_doc_p)
+
+        if virtual_sheets == 0:
+            self.lbl_cost_estimate.setText("Nenhuma página no intervalo selecionado")
+            return
 
         total_physical_sheets = physical_sheets_per_copy * copies
         total_printed_sides = virtual_sheets * copies
@@ -1457,7 +1921,13 @@ class PrintManagerApp(QMainWindow):
             sheets_str += f" ({copies} cópias)"
 
         cost_str = f"R$ {total_cost_reais:.2f}".replace(".", ",")
-        self.lbl_cost_estimate.setText(f"📄 Folhas estimadas: <b>{sheets_str}</b>  |  💰 Custo estimado: <b>{cost_str}</b>")
+        if is_batch:
+            extra = f" (+{unknown_count} Office)" if unknown_count > 0 else ""
+            self.lbl_cost_estimate.setText(
+                f"Lote ({len(enabled_items)} arqs{extra}): <b>{sheets_str}</b>  |  Custo est.: <b>{cost_str}</b>"
+            )
+        else:
+            self.lbl_cost_estimate.setText(f"Folhas estimadas: <b>{sheets_str}</b>  |  Custo estimado: <b>{cost_str}</b>")
 
     def load_presets_ui(self, select_name=None):
         """Carrega e popula a lista de presets na interface gráfica."""
@@ -1498,6 +1968,7 @@ class PrintManagerApp(QMainWindow):
             self.cb_paper_size, self.cb_media_type, self.cb_duplex, self.cb_color,
             self.cb_quality, self.cb_print_speed, self.cb_nup, self.cb_poster,
             self.sp_poster_overlap, self.cb_booklet,
+            self.sp_custom_paper_w, self.sp_custom_paper_h,
             self.sp_margin_left, self.sp_margin_right, self.sp_margin_top, self.sp_margin_bottom,
             self.chk_mirror_horizontal, self.chk_reverse_order,
             self.chk_print_as_image
@@ -1525,6 +1996,12 @@ class PrintManagerApp(QMainWindow):
                 idx = self.cb_paper_size.findText(config["paper_size"], Qt.MatchContains)
                 if idx != -1:
                     self.cb_paper_size.setCurrentIndex(idx)
+                self.custom_paper_widget.setVisible(self.cb_paper_size.currentText() == "Personalizado")
+
+            if "custom_paper_w_cm" in config:
+                self.sp_custom_paper_w.setValue(float(config["custom_paper_w_cm"]))
+            if "custom_paper_h_cm" in config:
+                self.sp_custom_paper_h.setValue(float(config["custom_paper_h_cm"]))
 
             if "mirror_horizontal" in config:
                 self.chk_mirror_horizontal.setChecked(bool(config["mirror_horizontal"]))
@@ -1617,8 +2094,11 @@ class PrintManagerApp(QMainWindow):
             for w in widgets_to_block:
                 w.blockSignals(False)
 
+        self.update_usable_area_label()
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
+        self.update_cost_estimate()
 
     def on_save_preset_clicked(self):
         """Salva a configuração atual da interface como um novo preset customizado."""
@@ -1646,6 +2126,8 @@ class PrintManagerApp(QMainWindow):
         preset_data = {
             "orientation": self.cb_orientation.currentText(),
             "paper_size": self.cb_paper_size.currentText(),
+            "custom_paper_w_cm": round(self.sp_custom_paper_w.value(), 2),
+            "custom_paper_h_cm": round(self.sp_custom_paper_h.value(), 2),
             "duplex": self.cb_duplex.currentText(),
             "color": self.cb_color.currentText(),
             "quality_level": q_lvl,
@@ -1697,6 +2179,7 @@ class PrintManagerApp(QMainWindow):
 
     def on_page_range_changed(self):
         self.current_page = 1
+        self.update_section_summaries()
         if self.file_path:
             self.load_preview()
         self.update_cost_estimate()
@@ -1718,6 +2201,10 @@ class PrintManagerApp(QMainWindow):
             self.doc_total_pages = len(reader.pages)
         except Exception:
             self.doc_total_pages = 0
+        if 0 <= self.active_queue_index < len(self.file_queue):
+            self.file_queue[self.active_queue_index]["cached_pdf"] = path
+            self.file_queue[self.active_queue_index]["pages"] = self.doc_total_pages
+            self._refresh_batch_ui(select_row=self.active_queue_index)
         self.update_cost_estimate()
 
     def load_preview(self):
@@ -1750,6 +2237,7 @@ class PrintManagerApp(QMainWindow):
         cut_marks = self.cb_cut_marks.currentText()
         booklet = self.cb_booklet.currentText()
 
+        cw_mm, ch_mm = self._get_custom_paper_mm()
         self.preview_worker = PreviewWorkerThread(
             self.file_path,
             self.current_page,
@@ -1768,6 +2256,8 @@ class PrintManagerApp(QMainWindow):
             cut_marks=cut_marks,
             booklet=booklet,
             margins_mm=self._get_margins_mm(),
+            custom_paper_w_mm=cw_mm,
+            custom_paper_h_mm=ch_mm,
         )
         self.preview_worker.preview_ready.connect(
             lambda img, p, tp, cs, pw, ph, pi="", rid=req_id: self.on_preview_ready(img, p, tp, cs, pw, ph, pi, rid)
@@ -1870,9 +2360,19 @@ class PrintManagerApp(QMainWindow):
         super().closeEvent(event)
 
     def process_and_print(self):
-        if not self.file_path:
-            QMessageBox.warning(self, "Aviso", "Selecione um documento primeiro!")
+        enabled_files = self._get_enabled_batch_files()
+        if not enabled_files and self.file_path:
+            enabled_files = [self.file_path]
+        if not enabled_files:
+            QMessageBox.warning(self, "Aviso", "Selecione ao menos um documento primeiro!")
             return
+
+        is_batch = len(enabled_files) >= 2
+        batch_mode = (
+            "merge"
+            if (is_batch and hasattr(self, "cb_batch_mode") and self.cb_batch_mode.currentIndex() == 1)
+            else "sequential"
+        )
 
         printer = self.cb_printers.currentText()
         copies = self.sp_copies.value()
@@ -1989,21 +2489,28 @@ class PrintManagerApp(QMainWindow):
                         return
 
         save_path = ""
+        save_dir = ""
         if printer == "Salvar como PDF":
-            save_path, _ = QFileDialog.getSaveFileName(self, "Salvar PDF Processado", os.path.basename(self.file_path), "PDF (*.pdf)")
-            if not save_path:
-                return
+            if is_batch and batch_mode == "sequential":
+                save_dir = QFileDialog.getExistingDirectory(self, "Escolha a Pasta para Salvar os PDFs do Lote")
+                if not save_dir:
+                    return
+            else:
+                default_name = "Lote_Unificado.pdf" if is_batch else os.path.basename(enabled_files[0])
+                save_path, _ = QFileDialog.getSaveFileName(self, "Salvar PDF Processado", default_name, "PDF (*.pdf)")
+                if not save_path:
+                    return
 
-        self.btn_action.setText("Processando em segundo plano...")
+        self.btn_action.setText("Processando lote em segundo plano..." if is_batch else "Processando em segundo plano...")
         self.btn_action.setEnabled(False)
         self.lbl_status.setText("Iniciando processamento...")
         self.progress_bar.setVisible(True)
         self.progress_bar.setRange(0, 0)
 
         target_server = self.get_effective_cups_server()
+        cw_mm, ch_mm = self._get_custom_paper_mm()
 
-        self.print_worker = PrintWorkerThread(
-            file_path=self.file_path,
+        common_kwargs = dict(
             printer=printer,
             copies=copies,
             paper_size=paper_size,
@@ -2029,17 +2536,35 @@ class PrintManagerApp(QMainWindow):
             cut_marks=self.cb_cut_marks.currentText(),
             booklet=booklet,
             margins_mm=self._get_margins_mm(),
+            custom_paper_w_mm=cw_mm,
+            custom_paper_h_mm=ch_mm,
         )
-        self.print_worker.progress.connect(self.on_print_progress)
-        self.print_worker.finished_signal.connect(self.on_print_finished)
-        self.print_worker.start()
+
+        if is_batch:
+            self.print_worker = BatchPrintWorkerThread(
+                file_paths=enabled_files,
+                batch_mode=batch_mode,
+                save_dir=save_dir,
+                **common_kwargs,
+            )
+            self.print_worker.progress.connect(self.on_print_progress)
+            self.print_worker.batch_finished.connect(self.on_batch_print_finished)
+            self.print_worker.start()
+        else:
+            self.print_worker = PrintWorkerThread(
+                file_path=enabled_files[0],
+                **common_kwargs,
+            )
+            self.print_worker.progress.connect(self.on_print_progress)
+            self.print_worker.finished_signal.connect(self.on_print_finished)
+            self.print_worker.start()
 
     def on_print_progress(self, msg):
         self.lbl_status.setText(msg)
 
     def on_print_finished(self, success, message):
-        self.btn_action.setText("PROCESSAR E IMPRIMIR (Ctrl+P)")
         self.btn_action.setEnabled(True)
+        self._update_action_button_label()
         self.lbl_status.setText("")
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
@@ -2079,6 +2604,57 @@ class PrintManagerApp(QMainWindow):
                 is_error=True
             )
             QMessageBox.critical(self, "Erro", message)
+
+    def on_batch_print_finished(self, results):
+        self.btn_action.setEnabled(True)
+        self._update_action_button_label()
+        self.lbl_status.setText("")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(100)
+        self.progress_bar.setVisible(False)
+
+        printer_name = self.cb_printers.currentText()
+        ok_count = 0
+        fail_lines = []
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        for item_path, ok, msg in results:
+            fname = os.path.basename(item_path) if os.path.exists(item_path) else str(item_path)
+            save_history_entry({
+                "timestamp": now_str,
+                "filename": fname,
+                "file_path": item_path,
+                "printer": printer_name,
+                "copies": self.sp_copies.value(),
+                "paper": self.cb_paper_size.currentText(),
+                "media_type": self.cb_media_type.currentText(),
+                "color": self.cb_color.currentText(),
+                "quality": self.cb_quality.currentText(),
+                "print_speed": self.cb_print_speed.currentText(),
+                "duplex": self.cb_duplex.currentText(),
+                "mirror": "Sim" if self.chk_mirror_horizontal.isChecked() else "Não",
+                "cut_marks": self.cb_cut_marks.currentText(),
+                "cost_summary": self.lbl_cost_estimate.text(),
+                "status": "Sucesso" if ok else "Erro",
+                "details": msg,
+            })
+            if ok:
+                ok_count += 1
+            else:
+                fail_lines.append(f"• {fname}: {msg}")
+
+        total = len(results)
+        if not fail_lines:
+            summary = f"Lote concluído com sucesso! {ok_count}/{total} item(ns) processado(s) para '{printer_name}'."
+            self.show_desktop_notification("Lote Concluído", summary, is_error=False)
+            QMessageBox.information(self, "Lote Concluído", summary)
+        else:
+            summary = (
+                f"Lote finalizado: {ok_count}/{total} concluído(s) e {len(fail_lines)} com erro.\n\n"
+                + "\n".join(fail_lines[:8])
+            )
+            self.show_desktop_notification("Lote com Avisos", f"{ok_count}/{total} enviados; {len(fail_lines)} falha(s).", is_error=True)
+            QMessageBox.warning(self, "Lote Finalizado com Avisos", summary)
 
     def show_desktop_notification(self, title, body, is_error=False):
         """
@@ -2348,13 +2924,40 @@ del "%~f0"
             home = os.path.expanduser("~")
             apps_dir = os.path.join(home, ".local", "share", "applications")
             desktop_path = os.path.join(apps_dir, "gerenciador-impressoes.desktop")
+            appimage_path = os.environ.get("APPIMAGE")
 
-            # Se já estiver integrado e for checagem silenciosa de inicialização, ignora para abrir instantaneamente
-            if silent and os.path.exists(desktop_path):
-                return
+            # Verifica se o AppImageLauncher já gerencia uma entrada .desktop (evita duplicação no 'Abrir com')
+            has_appimage_launcher_entry = False
+            if os.path.isdir(apps_dir):
+                for fn in os.listdir(apps_dir):
+                    if fn.startswith("appimagekit_") and fn.endswith(".desktop"):
+                        try:
+                            with open(os.path.join(apps_dir, fn), "r", encoding="utf-8", errors="ignore") as f:
+                                txt = f.read()
+                            if "gerenciador-impressoes" in txt.lower() or "gerenciador de impress" in txt.lower():
+                                has_appimage_launcher_entry = True
+                                break
+                        except Exception:
+                            pass
+
+            # Na checagem silenciosa de inicialização: evita criar segunda entrada se já existir integração
+            if silent:
+                if appimage_path and has_appimage_launcher_entry:
+                    return
+                if os.path.exists(desktop_path):
+                    try:
+                        with open(desktop_path, "r", encoding="utf-8", errors="ignore") as f:
+                            existing_txt = f.read()
+                        if "StartupWMClass=" not in existing_txt:
+                            with open(desktop_path, "a", encoding="utf-8") as f:
+                                if not existing_txt.endswith("\n"):
+                                    f.write("\n")
+                                f.write("StartupWMClass=gerenciador-impressoes\n")
+                    except Exception:
+                        pass
+                    return
 
             # 1. Determinar o executável correto
-            appimage_path = os.environ.get("APPIMAGE")
             if appimage_path and os.path.exists(appimage_path):
                 exec_cmd = f'"{appimage_path}"'
             elif getattr(sys, 'frozen', False):
@@ -2419,6 +3022,7 @@ Type=Application
 Categories=Office;Utility;Printing;
 MimeType={SUPPORTED_MIME_TYPES}
 StartupNotify=true
+StartupWMClass=gerenciador-impressoes
 """
             with open(desktop_path, "w", encoding="utf-8") as f:
                 f.write(desktop_content)

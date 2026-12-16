@@ -301,12 +301,12 @@ def format_ink_summary_line(info):
             short_name = "Caixa Manut."
         if m["is_low"]:
             has_low = True
-            parts.append(f"⚠️ {short_name}: {lvl}%")
+            parts.append(f"[Baixo] {short_name}: {lvl}%")
         else:
             parts.append(f"{short_name}: {lvl}%")
     if not parts:
         return "", False
-    return "🧴 Suprimentos: " + "  ·  ".join(parts), has_low
+    return "Suprimentos: " + "  ·  ".join(parts), has_low
 
 
 def generate_nozzle_check_pdf(output_path, printer_name="", is_mono=False):

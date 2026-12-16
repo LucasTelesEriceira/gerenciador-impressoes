@@ -23,7 +23,7 @@ class AboutDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(10)
 
-        lbl_title = QLabel("🖨️ Gerenciador Avançado de Impressão Pro")
+        lbl_title = QLabel("Gerenciador Avançado de Impressão Pro")
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 16px; font-weight: bold; color: #2563EB;")
         layout.addWidget(lbl_title)

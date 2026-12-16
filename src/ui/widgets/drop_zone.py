@@ -3,10 +3,12 @@ from PyQt5.QtWidgets import QFrame
 from PyQt5.QtCore import Qt, pyqtSignal
 from src.config import SUPPORTED_EXTENSIONS
 
+
 class DropZoneFrame(QFrame):
-    """Quadro interativo para seleção de arquivo via clique ou arrastar e soltar (Drag and Drop)."""
+    """Quadro interativo para seleção de 1 ou vários arquivos via clique ou arrastar e soltar."""
     clicked = pyqtSignal()
     file_dropped = pyqtSignal(str)
+    files_dropped = pyqtSignal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -18,22 +20,28 @@ class DropZoneFrame(QFrame):
             self.clicked.emit()
         super().mousePressEvent(event)
 
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls:
-                path = urls[0].toLocalFile()
+    def _extract_valid_paths(self, mime_data):
+        if not mime_data or not mime_data.hasUrls():
+            return []
+        valid = []
+        for url in mime_data.urls():
+            path = url.toLocalFile()
+            if path and os.path.isfile(path):
                 ext = os.path.splitext(path)[1].lower()
                 if ext in SUPPORTED_EXTENSIONS:
-                    event.acceptProposedAction()
-                    return
+                    valid.append(path)
+        return valid
+
+    def dragEnterEvent(self, event):
+        if self._extract_valid_paths(event.mimeData()):
+            event.acceptProposedAction()
+            return
         event.ignore()
 
     def dropEvent(self, event):
-        if event.mimeData().hasUrls():
-            urls = event.mimeData().urls()
-            if urls:
-                path = urls[0].toLocalFile()
-                if os.path.exists(path):
-                    self.file_dropped.emit(path)
-                    event.acceptProposedAction()
+        paths = self._extract_valid_paths(event.mimeData())
+        if paths:
+            self.files_dropped.emit(paths)
+            if len(paths) == 1:
+                self.file_dropped.emit(paths[0])
+            event.acceptProposedAction()

@@ -122,6 +122,7 @@ jobs:
           Categories=Office;Utility;Printing;
           MimeType=application/pdf;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.presentation;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;text/plain;text/rtf;text/csv;
           StartupNotify=true
+          StartupWMClass=gerenciador-impressoes
           EOF
 
           cp AppDir/gerenciador-impressoes.desktop AppDir/usr/share/applications/gerenciador-impressoes.desktop

@@ -20,7 +20,7 @@ class PreviewWorkerThread(QThread):
     pdf_converted = pyqtSignal(str)
     error = pyqtSignal(str)
 
-    def __init__(self, file_path, page_num=1, orientation="Automático (Padrão)", scaling_mode="Ajustar à Folha (Fit)", custom_scale=100, paper_size="A4", page_range="", page_subset="Todas as Páginas", reverse_order=False, nup="1 por folha", poster="Desativado", poster_overlap_mm=5.0, cached_pdf="", mirror_horizontal=False, cut_marks="Desativado", booklet="Desativado", margins_mm=None):
+    def __init__(self, file_path, page_num=1, orientation="Automático (Padrão)", scaling_mode="Ajustar à Folha (Fit)", custom_scale=100, paper_size="A4", page_range="", page_subset="Todas as Páginas", reverse_order=False, nup="1 por folha", poster="Desativado", poster_overlap_mm=5.0, cached_pdf="", mirror_horizontal=False, cut_marks="Desativado", booklet="Desativado", margins_mm=None, custom_paper_w_mm=None, custom_paper_h_mm=None):
         super().__init__()
         self.file_path = file_path
         self.page_num = page_num
@@ -39,6 +39,8 @@ class PreviewWorkerThread(QThread):
         self.cut_marks = cut_marks
         self.booklet = booklet
         self.margins_mm = dict(margins_mm) if isinstance(margins_mm, dict) else {"left": 5.0, "right": 5.0, "top": 5.0, "bottom": 5.0}
+        self.custom_paper_w_mm = custom_paper_w_mm
+        self.custom_paper_h_mm = custom_paper_h_mm
 
     def run(self):
         configure_pypdf_limits()
@@ -91,6 +93,8 @@ class PreviewWorkerThread(QThread):
                         self.paper_size,
                         draw_fold_line=True,
                         sheet_indices=[nup_preview_page_num - 1],
+                        custom_paper_w_mm=self.custom_paper_w_mm,
+                        custom_paper_h_mm=self.custom_paper_h_mm,
                     )
             elif self.nup != "1 por folha":
                 if not is_poster_active:
@@ -106,12 +110,19 @@ class PreviewWorkerThread(QThread):
                         c_start = (nup_preview_page_num - 1) * n_per_sheet
                         chunk = selected_pages[c_start : c_start + n_per_sheet]
                         selected_pages = apply_nup_to_pages(
-                            chunk, self.nup, self.paper_size, draw_grid=True, is_doc_landscape=is_doc_land
+                            chunk, self.nup, self.paper_size, draw_grid=True, is_doc_landscape=is_doc_land,
+                            custom_paper_w_mm=self.custom_paper_w_mm, custom_paper_h_mm=self.custom_paper_h_mm
                         )
                     else:
-                        selected_pages = apply_nup_to_pages(selected_pages, self.nup, self.paper_size, draw_grid=True)
+                        selected_pages = apply_nup_to_pages(
+                            selected_pages, self.nup, self.paper_size, draw_grid=True,
+                            custom_paper_w_mm=self.custom_paper_w_mm, custom_paper_h_mm=self.custom_paper_h_mm
+                        )
                 else:
-                    selected_pages = apply_nup_to_pages(selected_pages, self.nup, self.paper_size, draw_grid=True)
+                    selected_pages = apply_nup_to_pages(
+                        selected_pages, self.nup, self.paper_size, draw_grid=True,
+                        custom_paper_w_mm=self.custom_paper_w_mm, custom_paper_h_mm=self.custom_paper_h_mm
+                    )
 
             total_base_pages = len(selected_pages)
             if total_base_pages == 0:
@@ -137,7 +148,10 @@ class PreviewWorkerThread(QThread):
                 tile_col = (tile_idx % cols) + 1
 
                 base_page = selected_pages[base_page_idx]
-                poster_sheets, _, _ = apply_poster_to_pages([base_page], self.poster, self.paper_size, poster_overlap_mm=self.poster_overlap_mm)
+                poster_sheets, _, _ = apply_poster_to_pages(
+                    [base_page], self.poster, self.paper_size, poster_overlap_mm=self.poster_overlap_mm,
+                    custom_paper_w_mm=self.custom_paper_w_mm, custom_paper_h_mm=self.custom_paper_h_mm
+                )
 
                 target_tile = poster_sheets[tile_idx]
                 poster_info = f"Cartaz {cols}x{rows} [Linha {tile_row}, Coluna {tile_col}] (Pág. {base_page_idx + 1}/{total_base_pages})"
@@ -153,6 +167,8 @@ class PreviewWorkerThread(QThread):
                     margin_right_mm=self.margins_mm.get("right", 5.0),
                     margin_top_mm=self.margins_mm.get("top", 5.0),
                     margin_bottom_mm=self.margins_mm.get("bottom", 5.0),
+                    custom_paper_w_mm=self.custom_paper_w_mm,
+                    custom_paper_h_mm=self.custom_paper_h_mm,
                 )
                 calc_scale = calc_scale * cols * 100.0
             else:
@@ -169,7 +185,7 @@ class PreviewWorkerThread(QThread):
                     for k in ("left", "right", "top", "bottom")
                 )
 
-                if not is_booklet_active and self.nup == "1 por folha" and is_default_orient and is_default_scale and is_full_doc and not self.mirror_horizontal and not has_cut_marks and not has_custom_margins:
+                if not is_booklet_active and self.nup == "1 por folha" and self.paper_size == "A4" and is_default_orient and is_default_scale and is_full_doc and not self.mirror_horizontal and not has_cut_marks and not has_custom_margins:
                     run_tag = int(time.time() * 1000)
                     out_prefix = f"/tmp/prev_fast_{os.getpid()}_{run_tag}_{preview_page_num}"
                     cmd = ["pdftoppm", "-jpeg", "-jpegopt", "quality=85", "-r", "90", "-f", str(preview_page_num), "-l", str(preview_page_num), current_file, out_prefix]
@@ -199,6 +215,8 @@ class PreviewWorkerThread(QThread):
                     margin_right_mm=self.margins_mm.get("right", 5.0),
                     margin_top_mm=self.margins_mm.get("top", 5.0),
                     margin_bottom_mm=self.margins_mm.get("bottom", 5.0),
+                    custom_paper_w_mm=self.custom_paper_w_mm,
+                    custom_paper_h_mm=self.custom_paper_h_mm,
                 )
                 calc_scale = calc_scale * 100.0
 

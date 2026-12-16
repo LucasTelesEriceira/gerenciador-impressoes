@@ -58,14 +58,20 @@ def parse_page_range(range_str, total_pages, subset="Todas as Páginas", reverse
     return res
 
 
-def get_paper_size_pts(paper_name):
+def get_paper_size_pts(paper_name, custom_w_mm=None, custom_h_mm=None):
     """Retorna as dimensões em pontos (pt) do formato de papel escolhido."""
+    if paper_name == "Personalizado" and custom_w_mm and custom_h_mm:
+        w_mm = max(20.0, float(custom_w_mm))
+        h_mm = max(20.0, float(custom_h_mm))
+        return (w_mm * 2.83465, h_mm * 2.83465)
+
     sizes = {
         "A4": (595.28, 841.89),
         "Carta (Letter)": (612.0, 792.0),
         "A3": (841.89, 1190.55),
         "A5": (419.53, 595.28),
-        "Ofício (Legal)": (612.0, 1008.0)
+        "A6": (297.64, 419.53),
+        "Ofício (Legal)": (612.0, 1008.0),
     }
     return sizes.get(paper_name, (595.28, 841.89))
 
@@ -107,6 +113,8 @@ def fit_page_to_orientation_and_scale(
     margin_right_mm=None,
     margin_top_mm=None,
     margin_bottom_mm=None,
+    custom_paper_w_mm=None,
+    custom_paper_h_mm=None,
 ):
     """
     Ajusta a página do PDF aplicando orientação, modo de dimensionamento, margens individuais
@@ -116,7 +124,7 @@ def fit_page_to_orientation_and_scale(
     base_transform, w_doc, h_doc = get_normalized_page_transform(page)
 
     is_portrait = (h_doc >= w_doc)
-    base_w, base_h = get_paper_size_pts(paper_size_name)
+    base_w, base_h = get_paper_size_pts(paper_size_name, custom_w_mm=custom_paper_w_mm, custom_h_mm=custom_paper_h_mm)
 
     if "Paisagem" in target_orientation:
         target_w = max(base_w, base_h)

@@ -3,7 +3,7 @@ from pypdf import PageObject, Transformation
 from pypdf.generic import DecodedStreamObject, NameObject
 from src.core.geometry import get_paper_size_pts, get_normalized_page_transform
 
-def apply_nup_to_pages(pages, nup_str, paper_size_name="A4", draw_grid=False, is_doc_landscape=None):
+def apply_nup_to_pages(pages, nup_str, paper_size_name="A4", draw_grid=False, is_doc_landscape=None, custom_paper_w_mm=None, custom_paper_h_mm=None):
     """Agrupa uma lista de PageObjects do PyPDF em folhas N-up (2, 4, 6, 9 ou 16 por folha)."""
     if nup_str == "1 por folha" or not nup_str:
         return pages
@@ -35,7 +35,7 @@ def apply_nup_to_pages(pages, nup_str, paper_size_name="A4", draw_grid=False, is
         return pages
 
     n, cols, rows, is_sheet_landscape = n_map[nup_str]
-    base_w, base_h = get_paper_size_pts(paper_size_name)
+    base_w, base_h = get_paper_size_pts(paper_size_name, custom_w_mm=custom_paper_w_mm, custom_h_mm=custom_paper_h_mm)
 
     if is_sheet_landscape:
         sheet_w = max(base_w, base_h)
@@ -94,7 +94,7 @@ def apply_nup_to_pages(pages, nup_str, paper_size_name="A4", draw_grid=False, is
     return new_sheets
 
 
-def apply_poster_to_pages(pages, poster_str, paper_size_name="A4", poster_overlap_mm=5.0):
+def apply_poster_to_pages(pages, poster_str, paper_size_name="A4", poster_overlap_mm=5.0, custom_paper_w_mm=None, custom_paper_h_mm=None):
     """
     Divide cada página em um mosaico de folhas (Modo Cartaz / Poster 2x2, 3x3 ou 4x4)
     com sobreposição configurável (overlap em mm) para colagem e emenda perfeita de murais.
@@ -111,7 +111,7 @@ def apply_poster_to_pages(pages, poster_str, paper_size_name="A4", poster_overla
     else:
         return pages, 1, 1
 
-    base_w, base_h = get_paper_size_pts(paper_size_name)
+    base_w, base_h = get_paper_size_pts(paper_size_name, custom_w_mm=custom_paper_w_mm, custom_h_mm=custom_paper_h_mm)
     overlap_pts = max(0.0, float(poster_overlap_mm) * (72.0 / 25.4))
 
     poster_w = cols * base_w - (cols - 1) * overlap_pts
@@ -294,7 +294,7 @@ def compute_booklet_sheet_pairs(total_pages, booklet_mode="Livreto Completo (Fre
     return pairs
 
 
-def apply_booklet_to_pages(pages, booklet_mode="Livreto Completo (Frente e Verso)", paper_size_name="A4", draw_fold_line=False, sheet_indices=None):
+def apply_booklet_to_pages(pages, booklet_mode="Livreto Completo (Frente e Verso)", paper_size_name="A4", draw_fold_line=False, sheet_indices=None, custom_paper_w_mm=None, custom_paper_h_mm=None):
     """
     Aplica imposição de Livreto (Booklet 2-em-1 com reordenação para dobra ao meio).
     Quando sheet_indices é informado (ex: [0]), gera apenas as folhas solicitadas (otimização para prévia).
@@ -314,7 +314,7 @@ def apply_booklet_to_pages(pages, booklet_mode="Livreto Completo (Frente e Verso
     else:
         cols, rows, is_sheet_landscape = 1, 2, False
 
-    base_w, base_h = get_paper_size_pts(paper_size_name)
+    base_w, base_h = get_paper_size_pts(paper_size_name, custom_w_mm=custom_paper_w_mm, custom_paper_h_mm=custom_paper_h_mm)
     if is_sheet_landscape:
         sheet_w = max(base_w, base_h)
         sheet_h = min(base_w, base_h)
