@@ -26,8 +26,10 @@ from PyQt5.QtWidgets import (
 from src.config import (
     CURRENT_VERSION, CONFIG_DIR, LOGS_DIR, SETTINGS_FILE, HISTORY_FILE,
     SUPPORTED_EXTENSIONS, SUPPORTED_MIME_TYPES, BUILTIN_PRESETS,
+    BUILTIN_SERVER_PROFILE_NAME,
     load_settings, save_settings, load_history, save_history_entry,
-    get_all_presets, get_clean_host_env
+    get_all_presets, get_cups_server_profiles, build_cups_admin_url,
+    get_clean_host_env
 )
 from src.core.geometry import parse_page_range, fit_page_to_orientation_and_scale, get_paper_size_pts
 from src.core.layout import compute_booklet_sheet_pairs
@@ -935,6 +937,12 @@ class PrintManagerApp(QMainWindow):
         act_settings.triggered.connect(self.open_settings_dialog)
         menu_config.addAction(act_settings)
 
+        self.menu_server_profiles = menu_config.addMenu(
+            get_ui_icon(["network-server", "computer"]),
+            "Perfil de &Servidor CUPS",
+        )
+        self.rebuild_server_profiles_menu()
+
         menu_tools = menubar.addMenu("&Ferramentas")
 
         act_queue = QAction("Fila de Impressão &CUPS...", self)
@@ -950,6 +958,14 @@ class PrintManagerApp(QMainWindow):
         act_installer = QAction("&Central do Servidor CUPS e Drivers...", self)
         act_installer.triggered.connect(self.open_installer_dialog)
         menu_tools.addAction(act_installer)
+
+        act_cups_web = QAction(
+            get_ui_icon(["internet-web-browser", "applications-internet"]),
+            "Abrir Admin &Web do CUPS (:631/admin)",
+            self,
+        )
+        act_cups_web.triggered.connect(self.open_cups_web_admin)
+        menu_tools.addAction(act_cups_web)
 
         if sys.platform.startswith("linux"):
             menu_tools.addSeparator()
@@ -2696,6 +2712,47 @@ class PrintManagerApp(QMainWindow):
     def open_settings_dialog(self):
         dlg = SettingsDialog(self, parent=self)
         dlg.exec_()
+
+    def rebuild_server_profiles_menu(self):
+        if not hasattr(self, "menu_server_profiles"):
+            return
+        self.menu_server_profiles.clear()
+        profiles = get_cups_server_profiles(self.settings)
+        cur_srv = (self.settings.get("cups_server") or "").strip()
+        cur_port = int(self.settings.get("cups_port", 631))
+        for prof in profiles:
+            label = prof["name"] if prof.get("builtin") else f"{prof['name']} ({prof['server']}:{prof['port']})"
+            act = QAction(label, self)
+            act.setCheckable(True)
+            act.setChecked(prof["server"] == cur_srv and int(prof["port"]) == cur_port)
+            act.triggered.connect(lambda _checked=False, p=dict(prof): self.switch_server_profile(p))
+            self.menu_server_profiles.addAction(act)
+        self.menu_server_profiles.addSeparator()
+        act_manage = QAction("Gerenciar Perfis...", self)
+        act_manage.triggered.connect(self.open_settings_dialog)
+        self.menu_server_profiles.addAction(act_manage)
+
+    def switch_server_profile(self, profile):
+        self.settings["cups_server"] = profile.get("server", "").strip()
+        self.settings["cups_port"] = int(profile.get("port", 631))
+        self.settings["active_cups_profile"] = profile.get("name", BUILTIN_SERVER_PROFILE_NAME)
+        save_settings(self.settings)
+        self.apply_cups_environment()
+        self.load_printers()
+        self.rebuild_server_profiles_menu()
+        if hasattr(self, "lbl_status"):
+            target = (
+                f"{profile['server']}:{profile['port']}"
+                if profile.get("server")
+                else "Impressoras Locais"
+            )
+            self.lbl_status.setText(f"Perfil de servidor alterado para '{profile['name']}' ({target}).")
+
+    def open_cups_web_admin(self):
+        server = self.settings.get("cups_server", "").strip()
+        port = int(self.settings.get("cups_port", 631))
+        url = build_cups_admin_url(server, port)
+        QDesktopServices.openUrl(QUrl(url))
 
     def open_installer_dialog(self):
         dlg = PrinterInstallerDialog(self, parent=self)

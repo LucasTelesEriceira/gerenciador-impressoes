@@ -4,7 +4,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 
 # Versão Oficial do Sistema
-CURRENT_VERSION = "v1.5.0"
+CURRENT_VERSION = "v1.6.0"
 
 # Diretórios e Arquivos de Configuração
 SETTINGS_DIR = os.path.expanduser("~/.config/gerenciador_impressoes_pro")
@@ -145,10 +145,81 @@ def get_all_presets(settings_dict):
     return presets
 
 
+BUILTIN_SERVER_PROFILE_NAME = "Local (Este Computador)"
+
+
+def get_cups_server_profiles(settings_dict):
+    """
+    Retorna a lista de perfis de servidor CUPS sempre com o perfil local embutido
+    no topo, seguido pelos perfis customizados salvos pelo usuário.
+    """
+    profiles = [
+        {
+            "name": BUILTIN_SERVER_PROFILE_NAME,
+            "server": "",
+            "port": 631,
+            "builtin": True,
+        }
+    ]
+    seen = {BUILTIN_SERVER_PROFILE_NAME.lower()}
+    raw_profiles = (settings_dict or {}).get("cups_server_profiles", [])
+    if isinstance(raw_profiles, list):
+        for item in raw_profiles:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "")).strip()
+            if not name or name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            try:
+                port = int(item.get("port", 631))
+                if not (1 <= port <= 65535):
+                    port = 631
+            except Exception:
+                port = 631
+            profiles.append({
+                "name": name,
+                "server": str(item.get("server", "")).strip(),
+                "port": port,
+                "builtin": False,
+            })
+    return profiles
+
+
+def build_cups_admin_url(server="", port=631):
+    """Monta a URL da interface administrativa web do CUPS (ex.: http://localhost:631/admin)."""
+    raw = (server or "").strip()
+    try:
+        port_num = int(port)
+        if not (1 <= port_num <= 65535):
+            port_num = 631
+    except Exception:
+        port_num = 631
+
+    if not raw:
+        return f"http://localhost:{port_num}/admin"
+
+    scheme = "http"
+    host_part = raw
+    if "://" in raw:
+        scheme_candidate, rest = raw.split("://", 1)
+        if scheme_candidate.lower() in ("http", "https"):
+            scheme = scheme_candidate.lower()
+        host_part = rest.split("/", 1)[0]
+    else:
+        host_part = raw.split("/", 1)[0]
+
+    if ":" in host_part and not host_part.endswith("]"):
+        return f"{scheme}://{host_part}/admin"
+    return f"{scheme}://{host_part}:{port_num}/admin"
+
+
 def load_settings():
     default_settings = {
         "cups_server": "",
         "cups_port": 631,
+        "cups_server_profiles": [],
+        "active_cups_profile": BUILTIN_SERVER_PROFILE_NAME,
         "default_printer": "Salvar como PDF",
         "default_paper": "A4",
         "default_media_type": "Papel Comum (Padrão)",
